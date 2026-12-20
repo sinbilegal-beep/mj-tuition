@@ -1,0 +1,235 @@
+/* 엠앤제이 교육비 문자 — 핵심 순수 함수 (DOM 없이 동작 · tests/scenario_core.js 로 검사) */
+(function (root) {
+  'use strict';
+  var MT = {};
+
+  MT.DEFAULT_ACADEMY = '엠앤제이(M&J)수학학원';
+
+  /** 숫자 → "500,000원" (음수는 -500,000원) */
+  MT.fmtWon = function (n) {
+    var v = Math.round(Number(n) || 0);
+    var neg = v < 0;
+    var s = String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return (neg ? '-' : '') + s + '원';
+  };
+
+  MT.digits = function (s) { return String(s == null ? '' : s).replace(/[^0-9]/g, ''); };
+
+  /** 빈 번호는 허용, 있으면 숫자 9~15자리 */
+  MT.validPhone = function (phone) {
+    var p = String(phone == null ? '' : phone).trim();
+    if (!p) return true;
+    if (!/^[0-9+\-\s()]+$/.test(p)) return false;
+    var d = MT.digits(p);
+    return d.length >= 9 && d.length <= 15;
+  };
+
+  /** 휴대폰 문자 앱에 넘길 주소. Android 는 sms:번호?body=, iOS 는 sms:번호&body= */
+  MT.smsHref = function (phone, text, isIOS) {
+    var d = MT.digits(phone);
+    var body = encodeURIComponent(String(text == null ? '' : text));
+    return isIOS ? ('sms:' + d + '&body=' + body) : ('sms:' + d + '?body=' + body);
+  };
+
+  /** EUC-KR 근사 바이트 수: 한글·한자 등 127 초과는 2바이트, 나머지 1바이트 */
+  MT.byteLen = function (s) {
+    s = String(s == null ? '' : s);
+    var n = 0;
+    for (var i = 0; i < s.length; i++) n += (s.charCodeAt(i) > 127 ? 2 : 1);
+    return n;
+  };
+  MT.smsKind = function (text) { return MT.byteLen(text) <= 90 ? 'SMS' : 'LMS'; };
+
+  var CHO = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  MT.chosung = function (str) {
+    var s = String(str == null ? '' : str), out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 0xAC00 && c <= 0xD7A3) out += CHO[Math.floor((c - 0xAC00) / 588)];
+      else out += s.charAt(i);
+    }
+    return out;
+  };
+
+  /** 이름 또는 초성으로 검색어 포함 여부 */
+  MT.matches = function (name, query) {
+    var q = String(query == null ? '' : query).replace(/\s+/g, '').toLowerCase();
+    if (!q) return true;
+    var n = String(name == null ? '' : name);
+    var flat = n.replace(/\s+/g, '').toLowerCase();
+    var cho = MT.chosung(n).replace(/\s+/g, '').toLowerCase();
+    return flat.indexOf(q) >= 0 || cho.indexOf(q) >= 0;
+  };
+
+  MT.parseIds = function (v) {
+    var arr = [];
+    if (Object.prototype.toString.call(v) === '[object Array]') arr = v;
+    else if (typeof v === 'string') arr = v.split(',');
+    var out = [], seen = {};
+    for (var i = 0; i < arr.length; i++) {
+      var s = String(arr[i] == null ? '' : arr[i]).trim();
+      if (!s || seen[s]) continue;
+      seen[s] = true;
+      out.push(s);
+    }
+    return out;
+  };
+  MT.joinIds = function (arr) { return MT.parseIds(arr).join(','); };
+
+  /** 발송기록 배열(한 달) → {학생: log} */
+  MT.logMap = function (logs) {
+    var m = {};
+    (logs || []).forEach(function (l) { if (l && l.student) m[l.student] = l; });
+    return m;
+  };
+
+  MT.defaultNoticeIds = function (templates) {
+    var out = [];
+    (templates || []).forEach(function (t) { if (t && t.isDefault) out.push(String(t.id)); });
+    return out;
+  };
+
+  /** 학생 카드에 선택 표시할 공지 id 목록: 저장된 기록이 있으면 그 값, 없으면 기본 공지 */
+  MT.resolveNoticeIds = function (name, logMap, templates) {
+    var log = logMap ? logMap[name] : null;
+    if (!log) return MT.defaultNoticeIds(templates);
+    var known = {};
+    (templates || []).forEach(function (t) { known[String(t.id)] = true; });
+    return MT.parseIds(log.noticeIds).filter(function (id) { return known[id]; });
+  };
+
+  MT.statusOf = function (log) { return (log && log.status === '보냄') ? '보냄' : '미발송'; };
+
+  /** 미납 있음 = 미납액 또는 바인더가 0 이 아님 */
+  MT.hasUnpaid = function (stu) { return Number(stu && stu.unpaid || 0) > 0 || Number(stu && stu.binder || 0) > 0; };
+
+  MT.filterStudents = function (students, logMap, filter, query) {
+    return (students || []).filter(function (s) {
+      if (filter === '미발송' && MT.statusOf(logMap[s.name]) === '보냄') return false;
+      if (filter === '보냄' && MT.statusOf(logMap[s.name]) !== '보냄') return false;
+      if (filter === '미납 있음' && !MT.hasUnpaid(s)) return false;
+      return MT.matches(s.name, query);
+    });
+  };
+
+  MT.counts = function (students, logMap) {
+    var c = { total: 0, sent: 0, unsent: 0, unpaid: 0 };
+    (students || []).forEach(function (s) {
+      c.total++;
+      if (MT.statusOf(logMap[s.name]) === '보냄') c.sent++; else c.unsent++;
+      if (MT.hasUnpaid(s)) c.unpaid++;
+    });
+    return c;
+  };
+
+  /**
+   * 최종 문자 문구 조립.
+   *   options = { settings:{학원명,입금계좌,예금주,납부기한문구}, month:'12월',
+   *               student:{name,fee,unpaid,binder,total}, templates:[선택한 공지 {name,content}], memo:'' }
+   */
+  MT.buildMessage = function (o) {
+    o = o || {};
+    var st = o.settings || {};
+    var stu = o.student || {};
+    var month = String(o.month || '');
+    var academy = String(st['학원명'] || MT.DEFAULT_ACADEMY).trim() || MT.DEFAULT_ACADEMY;
+    var lines = [];
+    lines.push('[' + academy + '] ' + month + ' 교육비 안내');
+    lines.push('');
+    lines.push(String(stu.name || '') + ' 학부모님, 안녕하세요.');
+    lines.push('');
+    lines.push('· 교육비: ' + MT.fmtWon(stu.fee));
+    if (Number(stu.unpaid || 0) > 0) lines.push('· 미납액: ' + MT.fmtWon(stu.unpaid));
+    if (Number(stu.binder || 0) > 0) lines.push('· 바인더: ' + MT.fmtWon(stu.binder));
+    lines.push('· 합계: ' + MT.fmtWon(stu.total));
+    var bank = String(st['입금계좌'] || '').trim();
+    var holder = String(st['예금주'] || '').trim();
+    var due = String(st['납부기한문구'] || '').trim();
+    if (bank || due) {
+      lines.push('');
+      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (due) lines.push('납부기한: ' + due);
+    }
+    var contents = [];
+    (o.templates || []).forEach(function (t) {
+      var c = String(t && t.content != null ? t.content : '').trim();
+      if (c) contents.push(c);
+    });
+    if (contents.length) {
+      lines.push('');
+      lines.push(contents.join('\n\n'));
+    }
+    var memo = String(o.memo || '').trim();
+    if (memo) {
+      lines.push('');
+      lines.push('※ ' + memo);
+    }
+    return lines.join('\n');
+  };
+
+  /** ctx = {settings, month, templates, logMap} → 그 학생의 최종 문구 */
+  MT.messageFor = function (student, ctx) {
+    var ids = MT.resolveNoticeIds(student.name, ctx.logMap, ctx.templates);
+    var byId = {};
+    (ctx.templates || []).forEach(function (t) { byId[String(t.id)] = t; });
+    var sel = [];
+    (ctx.templates || []).forEach(function (t) { if (ids.indexOf(String(t.id)) >= 0) sel.push(t); });
+    var log = ctx.logMap ? ctx.logMap[student.name] : null;
+    return MT.buildMessage({
+      settings: ctx.settings,
+      month: ctx.month,
+      student: student,
+      templates: sel,
+      memo: log ? log.memo : ''
+    });
+  };
+
+  MT.csvEscape = function (v) {
+    var s = String(v == null ? '' : v);
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  };
+
+  /** 단체문자 사이트 업로드용 CSV (학생,연락처,발송문구) — 연락처가 있는 학생만 */
+  MT.buildCsv = function (students, ctx) {
+    var phoneOf = {};
+    (ctx.contacts || []).forEach(function (c) { if (c && c.name) phoneOf[c.name] = c.phone || ''; });
+    var rows = [['학생', '연락처', '발송문구'].map(MT.csvEscape).join(',')];
+    var count = 0, skipped = 0;
+    (students || []).forEach(function (s) {
+      var phone = String(phoneOf[s.name] || '').trim();
+      if (!MT.digits(phone)) { skipped++; return; }
+      count++;
+      rows.push([s.name, phone, MT.messageFor(s, ctx)].map(MT.csvEscape).join(','));
+    });
+    return { text: '\uFEFF' + rows.join('\r\n'), count: count, skipped: skipped };
+  };
+
+  MT.csvFileName = function (month, now) {
+    var d = now || new Date();
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return '엠앤제이_교육비문자_' + month + '_' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '.csv';
+  };
+
+  MT.monthNum = function (name) { return parseInt(String(name || '').replace('월', ''), 10); };
+  MT.nextMonthName = function (name) {
+    var n = MT.monthNum(name);
+    if (!n) return '';
+    return ((n % 12) + 1) + '월';
+  };
+  MT.monthIdx = function (name) { return (MT.monthNum(name) + 9) % 12; };
+  MT.sortMonths = function (names) {
+    return (names || []).slice().sort(function (a, b) { return MT.monthIdx(a) - MT.monthIdx(b); });
+  };
+
+  MT.isIOS = function (ua) { return /iPad|iPhone|iPod/.test(String(ua || '')); };
+
+  MT.esc = function (s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  };
+
+  root.MT = MT;
+  if (typeof module !== 'undefined' && module.exports) module.exports = MT;
+})(typeof window !== 'undefined' ? window : globalThis);

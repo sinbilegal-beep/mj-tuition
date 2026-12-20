@@ -1,0 +1,17 @@
+{
+  "name": "엠앤제이 교육비 문자",
+  "short_name": "교육비문자",
+  "description": "엠앤제이(M&J)수학학원 원장님 전용 교육비 안내 문자 발송 앱",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f1f4f3",
+  "theme_color": "#0f3a35",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

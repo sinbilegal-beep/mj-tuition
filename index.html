@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0f3a35">
+<title>엠앤제이 교육비 문자</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+<link rel="stylesheet" href="css/app.css?v=1">
+</head>
+<body>
+
+<!-- ───────── 잠금 화면 (원장님 PIN) ───────── -->
+<div id="lock" class="lock">
+  <form id="lockForm" class="lockcard" autocomplete="off">
+    <div class="locklogo">₩</div>
+    <h1>엠앤제이 교육비 문자</h1>
+    <p class="locksub">원장님 전용 · 교육비 안내 문자 발송</p>
+    <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
+    <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
+    <p id="lockMsg" class="lockmsg" role="alert"></p>
+  </form>
+</div>
+
+<!-- ───────── 앱 본문 ───────── -->
+<div id="app" class="app hidden">
+  <header class="top">
+    <div class="topin">
+      <div class="brand">
+        <div class="logo">₩</div>
+        <div>
+          <div class="title">엠앤제이 교육비 문자</div>
+          <div class="sub">원장님 전용 · <span id="hdrMonth">-</span></div>
+        </div>
+      </div>
+      <div class="topbtns">
+        <button id="btnTpl" class="btn" type="button">📢 공지사항 관리</button>
+        <button id="btnSet" class="btn" type="button">⚙️ 설정</button>
+        <button id="btnLock" class="btn ghost" type="button">🔒 잠금</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="toolbar">
+      <div class="tbrow">
+        <label class="mwrap" for="monthSel">월</label>
+        <select id="monthSel" class="msel" aria-label="월 선택"></select>
+        <button id="btnNextMonth" class="btn" type="button">+ 다음 달 탭 만들기</button>
+        <div class="spacer"></div>
+        <button id="btnCsv" class="btn" type="button">📥 일괄발송 CSV</button>
+      </div>
+      <div class="tbrow tbrow2">
+        <div id="filters" class="chips filters" role="group" aria-label="상태 필터"></div>
+        <input id="q" class="search" type="search" placeholder="이름·초성 검색 (예: ㅇㅁㄱ)" aria-label="학생 검색">
+      </div>
+      <div id="summary" class="summary"></div>
+      <div id="bulkbar" class="bulkbar hidden">
+        <div class="bulkinfo"><b id="bulkCount">선택 0명</b> <span class="bulkhint">아래에서 적용할 공지를 고르세요</span></div>
+        <div id="bulkTpl" class="chips bulkchips"></div>
+        <div class="bulkacts">
+          <button id="bulkSet" class="btn sm primary" type="button">선택 공지로 설정</button>
+          <button id="bulkAdd" class="btn sm" type="button">추가</button>
+          <button id="bulkClear" class="btn sm ghost" type="button">선택 해제</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="loading" class="loading hidden">불러오는 중…</div>
+    <section id="list" class="list" aria-live="polite"></section>
+    <div id="empty" class="empty hidden">조건에 맞는 학생이 없습니다.</div>
+
+    <footer class="foot">엠앤제이(M&amp;J)수학학원 · 원장님 전용 교육비 문자 앱 · 데이터 원본 <a href="https://docs.google.com/spreadsheets/d/1rBFXHJQD0BgY82eZrxt-hcsOdGqqotDnSYmzj5hdO1Q/edit" target="_blank" rel="noopener">엠앤제이 26년 교육비</a></footer>
+  </main>
+</div>
+
+<!-- ───────── 📢 공지사항 관리 ───────── -->
+<div id="tplModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tplTitle">
+  <div class="sheet wide">
+    <div class="mhead"><h2 id="tplTitle">📢 공지사항 관리</h2><button class="x" type="button" data-close="tplModal" aria-label="닫기">✕</button></div>
+    <p class="mdesc">학생마다 골라 넣을 공지 문구를 여러 개 만들어 두고, 학생 카드에서 골라 쓸 수 있습니다. <b>기본</b>으로 지정한 공지는 공지를 따로 고르지 않은 학생에게 자동으로 들어갑니다.</p>
+    <div id="tplList"></div>
+    <div class="mfoot"><button id="tplNew" class="btn primary" type="button">+ 새 공지 추가</button></div>
+  </div>
+</div>
+
+<!-- ───────── ⚙️ 설정 ───────── -->
+<div id="setModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+  <div class="sheet">
+    <div class="mhead"><h2 id="setTitle">⚙️ 문자 설정</h2><button class="x" type="button" data-close="setModal" aria-label="닫기">✕</button></div>
+    <p class="mdesc">여기서 저장한 내용이 모든 학생의 문자 문구에 자동으로 들어갑니다.</p>
+    <div class="form">
+      <label>학원명<input id="stAcademy" type="text" maxlength="40" placeholder="엠앤제이(M&amp;J)수학학원"></label>
+      <label>입금계좌<input id="stAccount" type="text" maxlength="60" placeholder="예: 국민은행 123456-01-234567"></label>
+      <label>예금주<input id="stHolder" type="text" maxlength="30" placeholder="예: 엠앤제이"></label>
+      <label>납부기한 문구<input id="stDue" type="text" maxlength="60" placeholder="예: 12월 5일까지"></label>
+    </div>
+    <div class="mfoot"><button id="setSave" class="btn primary" type="button">설정 저장</button></div>
+    <hr class="hr">
+    <h3 class="h3">🔑 PIN 변경</h3>
+    <div class="form pinform">
+      <label>새 PIN (숫자 4자리)<input id="pinNew" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+      <label>새 PIN 확인<input id="pinNew2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+    </div>
+    <div class="mfoot"><button id="pinSave" class="btn" type="button">PIN 변경</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script src="js/core.js?v=1"></script>
+<script src="js/app.js?v=1"></script>
+</body>
+</html>

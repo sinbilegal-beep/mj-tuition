@@ -1,0 +1,668 @@
+/* 엠앤제이 교육비 문자 — 화면 동작 (원장님 전용 · GitHub Pages 정적 앱)
+ * 데이터는 새 Apps Script 웹앱(API_URL)의 JSON API 와만 주고받습니다.
+ * PIN·학생 데이터·연락처는 이 저장소(공개)에 들어 있지 않습니다. */
+var API_URL = 'https://script.google.com/macros/s/AKfycbyHibn0Ly-eTgnax0dO1dKOZgQtMBLuLfCG-nKwPVXduVO_9P-8azmUjkkNjGzW1oh0/exec';
+var TKEY = 'mjt_token_v1';   // 접속 토큰 (기기에 남음)
+var MKEY = 'mjt_month_v1';   // 마지막으로 보던 월
+
+var ST = {
+  token: '', month: '', months: [], students: [], contacts: [], templates: [], settings: {}, logs: [], logMap: {},
+  filter: '전체', q: '', selected: {}, bulkIds: {}, editingTplNew: false, busy: false, seq: {}
+};
+var memoTimers = {};
+
+function el(id) { return document.getElementById(id); }
+
+/* ───────────────────────── 서버 통신 ───────────────────────── */
+function tokGet() { try { return localStorage.getItem(TKEY) || ST.token || ''; } catch (e) { return ST.token || ''; } }
+function savedMonth() { try { return localStorage.getItem(MKEY) || ''; } catch (e) { return ''; } }
+
+function netPost(body, cb) {
+  try {
+    fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: body,
+      redirect: 'follow',
+      keepalive: true
+    }).then(function (res) { return res.text(); }).then(function (txt) { cb(null, txt); },
+      function (err) { cb(err || new Error('네트워크 오류'), null); });
+  } catch (e) { cb(e, null); }
+}
+
+/** call('apiLoad', [payload], 성공, 실패) — 서버는 마지막 인자로 접속 토큰을 확인합니다 */
+function call(fn, args, ok, fail) {
+  var a = (args || []).slice();
+  a.push(tokGet());
+  var body;
+  try { body = JSON.stringify({ fn: fn, args: a }); } catch (e) { toast('오류: ' + e, true); return; }
+  netPost(body, function (err, txt) {
+    if (err) { fail ? fail({ message: '서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.' }) : toast('서버에 연결하지 못했습니다.', true); return; }
+    var r;
+    try { r = JSON.parse(txt); } catch (e) { fail ? fail({ message: '서버 응답을 읽지 못했습니다.' }) : toast('서버 응답을 읽지 못했습니다.', true); return; }
+    if (r && r.ok === false && r.error === 'unauthorized') { lockNow('세션이 만료되었습니다. PIN을 다시 입력해 주세요.'); return; }
+    if (r && r.ok === false) {
+      if (fail) fail(r); else toast(r.message || '요청을 처리하지 못했습니다.', true);
+      return;
+    }
+    ok && ok(r);
+  });
+}
+
+/* ───────────────────────── 잠금 화면 ───────────────────────── */
+function showLock(msg) {
+  el('app').classList.add('hidden');
+  el('lock').classList.remove('hidden');
+  el('lockMsg').textContent = msg || '';
+  el('pinInput').value = '';
+  el('pinGo').disabled = false;
+  setTimeout(function () { try { el('pinInput').focus(); } catch (e) {} }, 80);
+}
+function lockNow(msg) {
+  ST.token = '';
+  try { localStorage.removeItem(TKEY); } catch (e) {}
+  showLock(msg || '');
+}
+function lockSubmit(ev) {
+  ev.preventDefault();
+  var pin = el('pinInput').value.replace(/[^0-9]/g, '');
+  if (pin.length !== 4) { el('lockMsg').textContent = 'PIN 숫자 4자리를 입력해 주세요.'; return; }
+  el('pinGo').disabled = true;
+  el('lockMsg').textContent = '확인 중…';
+  call('apiVerifyPin', [pin], function (r) {
+    ST.token = r.token;
+    try { localStorage.setItem(TKEY, r.token); } catch (e) {}
+    el('lockMsg').textContent = '';
+    el('lock').classList.add('hidden');
+    el('app').classList.remove('hidden');
+    loadMonth(ST.month || savedMonth());
+  }, function (r) {
+    el('pinGo').disabled = false;
+    el('lockMsg').textContent = (r && r.message) || '비밀번호가 맞지 않습니다.';
+    try { el('pinInput').select(); } catch (e) {}
+  });
+}
+
+/* ───────────────────────── 데이터 불러오기 ───────────────────────── */
+function showLoading(on) { el('loading').classList.toggle('hidden', !on); }
+
+function loadMonth(month) {
+  if (ST.busy) return;
+  ST.busy = true; showLoading(true);
+  call('apiLoad', [{ month: month || '' }], function (r) {
+    ST.busy = false; showLoading(false);
+    applyData(r);
+  }, function (r) {
+    ST.busy = false; showLoading(false);
+    toast((r && r.message) || '데이터를 불러오지 못했습니다.', true);
+  });
+}
+
+function applyData(r) {
+  ST.months = r.months || [];
+  ST.month = r.month || '';
+  ST.students = r.students || [];
+  ST.contacts = r.contacts || [];
+  ST.templates = r.templates || [];
+  ST.settings = r.settings || {};
+  ST.logs = r.logs || [];
+  ST.logMap = MT.logMap(ST.logs);
+  ST.selected = {}; ST.bulkIds = {}; ST.seq = {};
+  try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
+  el('monthSel').innerHTML = ST.months.map(function (m) {
+    return '<option value="' + MT.esc(m) + '">' + MT.esc(m) + (m === ST.month ? ' (보는 중)' : '') + '</option>';
+  }).join('');
+  el('monthSel').value = ST.month;
+  el('hdrMonth').textContent = ST.month + ' · ' + ST.students.length + '명';
+  updateFilters();
+  syncNextMonthBtn();
+  renderList();
+  updateBulkBar();
+}
+
+function studentByName(name) {
+  for (var i = 0; i < ST.students.length; i++) if (ST.students[i].name === name) return ST.students[i];
+  return null;
+}
+function phoneOf(name) {
+  for (var i = 0; i < ST.contacts.length; i++) if (ST.contacts[i].name === name) return ST.contacts[i].phone || '';
+  return '';
+}
+function ctx() {
+  return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts };
+}
+function shortTime(s) { return String(s || '').length >= 16 ? String(s).slice(5) : String(s || ''); }
+
+/* ───────────────────────── 목록 그리기 ───────────────────────── */
+function tplChipsHtml(name, ids) {
+  if (!ST.templates.length) return '<span class="nohint">공지사항이 없습니다. ‘📢 공지사항 관리’에서 추가하세요.</span>';
+  return ST.templates.map(function (t) {
+    var on = ids.indexOf(String(t.id)) >= 0;
+    return '<button type="button" class="chip tplchip' + (on ? ' on' : '') + '" data-act="tpl" data-name="' + MT.esc(name) + '" data-id="' + MT.esc(t.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(t.name) + (t.isDefault ? ' <i>기본</i>' : '') + '</button>';
+  }).join('');
+}
+
+function smsControlHtml(name, phone, msg) {
+  if (MT.digits(phone)) {
+    return '<a class="btn send" data-act="sms" data-name="' + MT.esc(name) + '" href="' + MT.esc(MT.smsHref(phone, msg, MT.isIOS(navigator.userAgent))) + '">📱 문자 보내기</a>';
+  }
+  return '<button class="btn send off" type="button" data-act="sms" data-name="' + MT.esc(name) + '" title="연락처를 먼저 입력해 주세요">📱 문자 보내기</button>';
+}
+
+function feeCell(label, val, cls) {
+  return '<div class="fee' + (cls ? ' ' + cls : '') + '"><span>' + label + '</span><b>' + MT.fmtWon(val) + '</b></div>';
+}
+
+function cardHtml(s) {
+  var name = s.name;
+  var log = ST.logMap[name];
+  var sent = MT.statusOf(log) === '보냄';
+  var phone = phoneOf(name);
+  var ids = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
+  var memo = log ? (log.memo || '') : '';
+  var msg = MT.messageFor(s, ctx());
+  var badges = '<span class="badge pay">합계 ' + MT.fmtWon(s.total) + '</span>';
+  if (s.unpaid > 0) badges += '<span class="badge unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
+  if (s.binder > 0) badges += '<span class="badge binder">바인더 ' + MT.fmtWon(s.binder) + '</span>';
+  badges += '<span class="badge st ' + (sent ? 'sent' : 'unsent') + '" data-badge="st">' + (sent ? ('보냄 ✅' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '')) : '미발송') + '</span>';
+
+  return '<article class="card' + (sent ? ' sent' : '') + '" data-name="' + MT.esc(name) + '">' +
+    '<div class="chead">' +
+      '<label class="cbx" title="여러 명 선택(일괄 공지)"><input type="checkbox" data-act="sel" data-name="' + MT.esc(name) + '"' + (ST.selected[name] ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 선택"></label>' +
+      '<div class="who"><span class="nm">' + MT.esc(name) + '</span></div>' +
+      '<div class="badges">' + badges + '</div>' +
+    '</div>' +
+    '<div class="fees">' +
+      feeCell('교육비', s.fee) + feeCell('미납액', s.unpaid, s.unpaid > 0 ? 'warn' : '') + feeCell('바인더', s.binder, s.binder > 0 ? 'warn' : '') + feeCell('합계', s.total, 'sum') +
+    '</div>' +
+    '<div class="crow"><span class="lab">📱 연락처</span>' +
+      '<input class="phone" type="tel" inputmode="tel" data-k="phone" data-name="' + MT.esc(name) + '" value="' + MT.esc(phone) + '" placeholder="학부모 연락처를 입력하세요" autocomplete="off" aria-label="' + MT.esc(name) + ' 학부모 연락처">' +
+      '<button class="btn sm" type="button" data-act="savephone" data-name="' + MT.esc(name) + '">저장</button>' +
+    '</div>' +
+    '<div class="crow col"><span class="lab">📢 공지 선택</span><div class="chips tchips">' + tplChipsHtml(name, ids) + '</div></div>' +
+    '<div class="crow"><span class="lab">📝 메모</span>' +
+      '<input class="memo" type="text" data-k="memo" data-name="' + MT.esc(name) + '" value="' + MT.esc(memo) + '" placeholder="학생별 한 줄 메모 (선택)" maxlength="200" autocomplete="off" aria-label="' + MT.esc(name) + ' 개인 메모">' +
+    '</div>' +
+    '<div class="preview">' +
+      '<div class="pvhead"><span>문자 미리보기</span><span class="pvlen" data-pvlen>' + MT.byteLen(msg) + '자 · ' + MT.smsKind(msg) + '</span></div>' +
+      '<pre class="pvtext" data-pvtext>' + MT.esc(msg) + '</pre>' +
+      '<button class="pvmore" type="button" data-act="pv">펼치기 ▾</button>' +
+    '</div>' +
+    '<div class="cacts">' +
+      smsControlHtml(name, phone, msg) +
+      '<button class="btn" type="button" data-act="copy" data-name="' + MT.esc(name) + '">📋 문구 복사</button>' +
+      '<button class="btn ghost" type="button" data-act="toggle" data-name="' + MT.esc(name) + '" title="' + (sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시') + '">' + (sent ? '보냄 ✅' : '⬜ 보냄 체크') + '</button>' +
+    '</div>' +
+  '</article>';
+}
+
+function renderList() {
+  var shown = MT.filterStudents(ST.students, ST.logMap, ST.filter, ST.q);
+  el('list').innerHTML = shown.map(cardHtml).join('');
+  el('empty').classList.toggle('hidden', shown.length > 0);
+  updateSummary();
+}
+
+function cardEl(name) {
+  var cards = el('list').querySelectorAll('.card');
+  for (var i = 0; i < cards.length; i++) if (cards[i].getAttribute('data-name') === name) return cards[i];
+  return null;
+}
+
+/** 카드 하나만 다시 칠합니다 (입력 중인 칸의 커서를 뺏지 않도록 전체 다시 그리기를 피함) */
+function paintCard(name) {
+  var card = cardEl(name);
+  var s = studentByName(name);
+  if (!card || !s) return;
+  var log = ST.logMap[name];
+  var sent = MT.statusOf(log) === '보냄';
+  var ids = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
+  var memo = log ? (log.memo || '') : '';
+  var phone = phoneOf(name);
+  var msg = MT.messageFor(s, ctx());
+  card.classList.toggle('sent', sent);
+  var badge = card.querySelector('[data-badge="st"]');
+  if (badge) {
+    badge.className = 'badge st ' + (sent ? 'sent' : 'unsent');
+    badge.innerHTML = sent ? ('보냄 ✅' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '')) : '미발송';
+  }
+  var chips = card.querySelectorAll('.tplchip');
+  for (var i = 0; i < chips.length; i++) {
+    var on = ids.indexOf(chips[i].getAttribute('data-id')) >= 0;
+    chips[i].classList.toggle('on', on);
+    chips[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  var pv = card.querySelector('[data-pvtext]');
+  if (pv) pv.textContent = msg;
+  var pvl = card.querySelector('[data-pvlen]');
+  if (pvl) pvl.textContent = MT.byteLen(msg) + '자 · ' + MT.smsKind(msg);
+  var smsOld = card.querySelector('[data-act="sms"]');
+  if (smsOld) {
+    var wrap = document.createElement('span');
+    wrap.innerHTML = smsControlHtml(name, phone, msg);
+    var fresh = wrap.firstChild;
+    smsOld.parentNode.replaceChild(fresh, smsOld);
+  }
+  var tg = card.querySelector('[data-act="toggle"]');
+  if (tg) {
+    tg.textContent = sent ? '보냄 ✅' : '⬜ 보냄 체크';
+    tg.title = sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시';
+  }
+  var mi = card.querySelector('.memo');
+  if (mi && document.activeElement !== mi && mi.value !== memo) mi.value = memo;
+  var pi = card.querySelector('.phone');
+  if (pi && document.activeElement !== pi && pi.value !== phone) pi.value = phone;
+}
+
+function updateSummary() {
+  var c = MT.counts(ST.students, ST.logMap);
+  var text = [ST.month, '전체 ' + c.total + '명', '보냄 ' + c.sent, '미발송 ' + c.unsent, '미납 있음 ' + c.unpaid].join(' · ');
+  var warn = !String(ST.settings['입금계좌'] || '').trim() ? ' <span class="warn">⚠️ 입금계좌가 비어 있어 문구에 계좌가 빠집니다 — ⚙️ 설정에서 입력하세요</span>' : '';
+  el('summary').innerHTML = '<span>' + MT.esc(text) + '</span>' + warn;
+}
+
+function updateFilters() {
+  var c = MT.counts(ST.students, ST.logMap);
+  var items = [['전체', c.total], ['미발송', c.unsent], ['보냄', c.sent], ['미납 있음', c.unpaid]];
+  el('filters').innerHTML = items.map(function (it) {
+    var on = ST.filter === it[0];
+    return '<button type="button" class="chip fchip' + (on ? ' on' : '') + '" data-f="' + MT.esc(it[0]) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(it[0]) + ' <b>' + it[1] + '</b></button>';
+  }).join('');
+}
+
+/* ───────────────────────── 선택 · 일괄 공지 ───────────────────────── */
+function selNames() {
+  return Object.keys(ST.selected).filter(function (k) { return ST.selected[k]; });
+}
+function updateBulkBar() {
+  var names = selNames();
+  el('bulkbar').classList.toggle('hidden', names.length === 0);
+  el('bulkCount').textContent = '선택 ' + names.length + '명';
+  el('bulkTpl').innerHTML = ST.templates.length ? ST.templates.map(function (t) {
+    var on = !!ST.bulkIds[String(t.id)];
+    return '<button type="button" class="chip tplchip' + (on ? ' on' : '') + '" data-bulk="' + MT.esc(t.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(t.name) + '</button>';
+  }).join('') : '<span class="nohint">공지사항이 없습니다.</span>';
+}
+function bulkApply(mode) {
+  var names = selNames();
+  if (!names.length) return;
+  var ids = Object.keys(ST.bulkIds);
+  if (!ids.length) { toast('적용할 공지를 먼저 고르세요.', true); return; }
+  call('apiBulkSetNotice', [{ month: ST.month, students: names, noticeIds: ids, mode: mode }], function (r) {
+    (r.logs || []).forEach(function (l) { ST.logMap[l.student] = l; });
+    ST.selected = {}; ST.bulkIds = {};
+    renderList(); updateFilters(); updateBulkBar();
+    toast(r.count + '명에게 공지를 ' + (mode === 'set' ? '설정했습니다.' : '추가했습니다.'));
+  }, function (r) { toast((r && r.message) || '일괄 적용에 실패했습니다.', true); });
+}
+
+/* ───────────────────────── 발송기록 저장 ───────────────────────── */
+function ensureProvisionalLog(name) {
+  if (ST.logMap[name]) return ST.logMap[name];
+  ST.logMap[name] = {
+    month: ST.month, student: name,
+    noticeIds: MT.resolveNoticeIds(name, ST.logMap, ST.templates),
+    memo: '', status: '미발송', sentAt: ''
+  };
+  return ST.logMap[name];
+}
+
+function saveLog(name, patch, done) {
+  var cur = ST.logMap[name];
+  var log = cur
+    ? { month: ST.month, student: name, noticeIds: MT.parseIds(cur.noticeIds), memo: cur.memo || '', status: cur.status || '미발송', sentAt: cur.sentAt || '' }
+    : { month: ST.month, student: name, noticeIds: MT.resolveNoticeIds(name, ST.logMap, ST.templates), memo: '', status: '미발송', sentAt: '' };
+  for (var k in patch) log[k] = patch[k];
+  var prev = cur ? JSON.parse(JSON.stringify(cur)) : null;
+  ST.logMap[name] = log;
+  ST.seq[name] = (ST.seq[name] || 0) + 1;
+  var mySeq = ST.seq[name];
+  paintCard(name); updateFilters(); updateSummary();
+  call('apiSetSendLog', [{ month: ST.month, student: name, noticeIds: log.noticeIds, memo: log.memo, status: log.status }], function (r) {
+    if (ST.seq[name] !== mySeq) return;
+    var sv = r.log;
+    ST.logMap[name] = { month: sv.month, student: sv.student, noticeIds: sv.noticeIds, memo: sv.memo, status: sv.status, sentAt: sv.sentAt };
+    paintCard(name); updateFilters();
+    if (done) done(r);
+  }, function (r) {
+    if (ST.seq[name] !== mySeq) return;
+    if (prev) ST.logMap[name] = prev; else delete ST.logMap[name];
+    paintCard(name); updateFilters();
+    toast((r && r.message) || '저장하지 못했습니다.', true);
+  });
+}
+
+function toggleTemplate(name, id) {
+  var cur = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
+  var set = {}; cur.forEach(function (x) { set[x] = true; });
+  if (set[id]) delete set[id]; else set[id] = true;
+  var next = ST.templates.map(function (t) { return String(t.id); }).filter(function (x) { return set[x]; });
+  ensureProvisionalLog(name);
+  saveLog(name, { noticeIds: next });
+}
+
+function savePhone(name) {
+  var card = cardEl(name);
+  if (!card) return;
+  var inp = card.querySelector('.phone');
+  var phone = String(inp.value || '').trim();
+  if (!MT.validPhone(phone)) {
+    toast('연락처 형식을 확인해 주세요. (예: 010-1234-5678)', true);
+    try { inp.focus(); } catch (e) {}
+    return;
+  }
+  call('apiSaveContact', [{ name: name, phone: phone }], function (r) {
+    var found = false;
+    for (var i = 0; i < ST.contacts.length; i++) if (ST.contacts[i].name === name) { ST.contacts[i].phone = r.contact.phone; found = true; break; }
+    if (!found) ST.contacts.push({ name: name, phone: r.contact.phone, note: '' });
+    paintCard(name);
+    toast(r.contact.phone ? '연락처를 저장했습니다.' : '연락처를 비웠습니다.');
+  }, function (r) { toast((r && r.message) || '연락처를 저장하지 못했습니다.', true); });
+}
+
+/* ───────────────────────── 문자 보내기 · 복사 · CSV ───────────────────────── */
+function copyText(text, okMsg) {
+  function fallback() {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    toast(okMsg || '복사했습니다.');
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { toast(okMsg || '복사했습니다.'); }, fallback);
+  } else fallback();
+}
+
+function downloadCsv() {
+  var csv = MT.buildCsv(ST.students, ctx());
+  if (!csv.count) { toast('연락처가 있는 학생이 없습니다. 학생 카드에서 연락처를 먼저 입력해 주세요.', true); return; }
+  var blob = new Blob([csv.text], { type: 'text/csv;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = MT.csvFileName(ST.month, new Date());
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+  toast('연락처가 있는 ' + csv.count + '명을 CSV로 내보냈습니다' + (csv.skipped ? ' (연락처 없는 ' + csv.skipped + '명 제외)' : ''));
+}
+
+/* ───────────────────────── 다음 달 탭 ───────────────────────── */
+function nextMonthInfo() {
+  if (!ST.month) return null;
+  var to = MT.nextMonthName(ST.month);
+  return { to: to, exists: ST.months.indexOf(to) >= 0 };
+}
+function syncNextMonthBtn() {
+  var b = el('btnNextMonth');
+  var info = nextMonthInfo();
+  if (!info) { b.disabled = true; return; }
+  if (info.exists) { b.disabled = true; b.textContent = '다음 달 탭(' + info.to + ') 있음'; b.title = ''; }
+  else { b.disabled = false; b.textContent = '+ ' + info.to + ' 탭 만들기'; b.title = '‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 만듭니다'; }
+}
+function createNextMonth() {
+  var info = nextMonthInfo();
+  if (!info || info.exists) return;
+  if (!confirm('‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 새로 만들까요?\n(금액·공지사항은 만든 뒤 시트에서 수정합니다)')) return;
+  call('apiCreateNextMonth', [{ from: ST.month, to: info.to }], function (r) {
+    ST.months = r.months || ST.months;
+    toast('‘' + r.month + '’ 탭을 만들었습니다.');
+    loadMonth(r.month);
+  }, function (r) { toast((r && r.message) || '다음 달 탭을 만들지 못했습니다.', true); });
+}
+
+/* ───────────────────────── 공지사항 관리 모달 ───────────────────────── */
+function showModal(id) { el(id).classList.remove('hidden'); document.body.classList.add('modalopen'); }
+function hideModal(id) { el(id).classList.add('hidden'); document.body.classList.remove('modalopen'); }
+
+function tplCardHtml(t) {
+  var isNew = !!t._new;
+  return '<div class="tplcard" data-id="' + MT.esc(t.id) + '">' +
+    '<div class="tplrow">' +
+      '<input class="tplname" data-k="tplname" value="' + MT.esc(t.name) + '" placeholder="공지 이름 (예: 중등용)" maxlength="40" aria-label="공지 이름">' +
+      '<label class="defchk"><input type="checkbox" data-k="tpldef"' + (t.isDefault ? ' checked' : '') + '> 기본</label>' +
+    '</div>' +
+    '<textarea class="tplcontent" data-k="tplcontent" rows="9" placeholder="공지 내용을 입력하세요">' + MT.esc(t.content) + '</textarea>' +
+    '<div class="tplacts">' +
+      '<span class="tplmeta">' + (isNew ? '새 공지' : '수정일시 ' + MT.esc(t.updatedAt || '-')) + '</span>' +
+      '<button class="btn sm primary" type="button" data-tplact="save" data-id="' + MT.esc(t.id) + '">저장</button>' +
+      '<button class="btn sm ' + (isNew ? '' : 'danger') + '" type="button" data-tplact="del" data-id="' + MT.esc(t.id) + '">' + (isNew ? '취소' : '삭제') + '</button>' +
+    '</div>' +
+  '</div>';
+}
+function renderTplList() {
+  var list = ST.templates.slice();
+  if (ST.editingTplNew) list.push({ id: '', name: '', content: '', isDefault: false, updatedAt: '', _new: true });
+  el('tplList').innerHTML = list.map(tplCardHtml).join('') || '<p class="nohint">등록된 공지사항이 없습니다. ‘+ 새 공지 추가’로 만드세요.</p>';
+}
+function openTplModal() {
+  ST.editingTplNew = false;
+  renderTplList();
+  showModal('tplModal');
+}
+function tplAction(act, id, card) {
+  if (act === 'del') {
+    if (!id) { ST.editingTplNew = false; renderTplList(); return; }
+    var name = card ? card.querySelector('.tplname').value : '';
+    if (!confirm('‘' + (name || '이') + '’ 공지를 삭제할까요?\n이미 보낸 발송기록은 그대로 남습니다.')) return;
+    call('apiDeleteTemplate', [id], function (r) {
+      ST.templates = r.templates || [];
+      renderTplList(); renderList(); updateBulkBar();
+      toast('공지를 삭제했습니다.');
+    }, function (r) { toast((r && r.message) || '공지를 삭제하지 못했습니다.', true); });
+    return;
+  }
+  if (act === 'save') {
+    var nm = card.querySelector('.tplname').value.trim();
+    var ct = card.querySelector('.tplcontent').value.trim();
+    var df = card.querySelector('[data-k="tpldef"]').checked;
+    if (!nm) { toast('공지 이름을 입력해 주세요.', true); return; }
+    if (!ct) { toast('공지 내용을 입력해 주세요.', true); return; }
+    call('apiSaveTemplate', [{ id: id || '', name: nm, content: ct, isDefault: df }], function (r) {
+      ST.templates = r.templates || [];
+      ST.editingTplNew = false;
+      renderTplList(); renderList(); updateBulkBar();
+      toast('공지를 저장했습니다.');
+    }, function (r) { toast((r && r.message) || '공지를 저장하지 못했습니다.', true); });
+  }
+}
+
+/* ───────────────────────── 설정 모달 ───────────────────────── */
+function openSetModal() {
+  el('stAcademy').value = ST.settings['학원명'] || MT.DEFAULT_ACADEMY;
+  el('stAccount').value = ST.settings['입금계좌'] || '';
+  el('stHolder').value = ST.settings['예금주'] || '';
+  el('stDue').value = ST.settings['납부기한문구'] || '';
+  el('pinNew').value = ''; el('pinNew2').value = '';
+  showModal('setModal');
+}
+function saveSettings() {
+  var payload = {
+    '학원명': el('stAcademy').value.trim() || MT.DEFAULT_ACADEMY,
+    '입금계좌': el('stAccount').value.trim(),
+    '예금주': el('stHolder').value.trim(),
+    '납부기한문구': el('stDue').value.trim()
+  };
+  call('apiSaveSettings', [payload], function (r) {
+    ST.settings = r.settings || payload;
+    renderList();
+    hideModal('setModal');
+    toast('설정을 저장했습니다. 모든 학생 문구에 바로 반영됩니다.');
+  }, function (r) { toast((r && r.message) || '설정을 저장하지 못했습니다.', true); });
+}
+function savePin() {
+  var p1 = el('pinNew').value.replace(/[^0-9]/g, '');
+  var p2 = el('pinNew2').value.replace(/[^0-9]/g, '');
+  if (!/^\d{4}$/.test(p1)) { toast('새 PIN은 숫자 4자리로 정해 주세요.', true); return; }
+  if (p1 !== p2) { toast('새 PIN 두 칸이 서로 다릅니다.', true); return; }
+  call('apiSetPin', [p1], function () {
+    el('pinNew').value = ''; el('pinNew2').value = '';
+    toast('PIN을 변경했습니다. 다음부터 새 PIN으로 들어가세요.');
+  }, function (r) { toast((r && r.message) || 'PIN을 변경하지 못했습니다.', true); });
+}
+
+/* ───────────────────────── 토스트 ───────────────────────── */
+var toastTimer = null;
+function toast(msg, isErr) {
+  var t = el('toast');
+  t.textContent = msg;
+  t.className = 'toast' + (isErr ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.add('hidden'); }, isErr ? 3600 : 2600);
+}
+
+/* ───────────────────────── 이벤트 연결 ───────────────────────── */
+function bindEvents() {
+  el('lockForm').addEventListener('submit', lockSubmit);
+  el('btnLock').addEventListener('click', function () { lockNow(''); });
+
+  el('monthSel').addEventListener('change', function () {
+    var m = el('monthSel').value;
+    if (m && m !== ST.month) loadMonth(m);
+  });
+  el('btnNextMonth').addEventListener('click', createNextMonth);
+  el('btnCsv').addEventListener('click', downloadCsv);
+  el('btnTpl').addEventListener('click', openTplModal);
+  el('btnSet').addEventListener('click', openSetModal);
+
+  el('filters').addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('[data-f]') : null;
+    if (!t) return;
+    ST.filter = t.getAttribute('data-f');
+    updateFilters(); renderList();
+  });
+
+  var qTimer = null;
+  el('q').addEventListener('input', function () {
+    var v = el('q').value;
+    clearTimeout(qTimer);
+    qTimer = setTimeout(function () { ST.q = v; renderList(); }, 120);
+  });
+
+  el('bulkTpl').addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('[data-bulk]') : null;
+    if (!t) return;
+    var id = t.getAttribute('data-bulk');
+    if (ST.bulkIds[id]) delete ST.bulkIds[id]; else ST.bulkIds[id] = true;
+    updateBulkBar();
+  });
+  el('bulkSet').addEventListener('click', function () { bulkApply('set'); });
+  el('bulkAdd').addEventListener('click', function () { bulkApply('add'); });
+  el('bulkClear').addEventListener('click', function () { ST.selected = {}; ST.bulkIds = {}; renderList(); updateBulkBar(); });
+
+  el('list').addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('[data-act]') : null;
+    if (!t) return;
+    var act = t.getAttribute('data-act');
+    var name = t.getAttribute('data-name');
+    if (act === 'pv') {
+      var pv = t.closest('.preview');
+      var open = pv.classList.toggle('open');
+      t.textContent = open ? '접기 ▴' : '펼치기 ▾';
+      return;
+    }
+    if (act === 'tpl') { toggleTemplate(name, t.getAttribute('data-id')); return; }
+    if (act === 'copy') {
+      var s = studentByName(name);
+      if (s) copyText(MT.messageFor(s, ctx()), '문자 문구를 복사했습니다. 문자·카톡에 붙여넣어 보내세요.');
+      return;
+    }
+    if (act === 'toggle') {
+      var sent = MT.statusOf(ST.logMap[name]) === '보냄';
+      saveLog(name, { status: sent ? '미발송' : '보냄' });
+      return;
+    }
+    if (act === 'sms') {
+      var phone = phoneOf(name);
+      if (!MT.digits(phone)) { ev.preventDefault(); toast('연락처를 먼저 입력해 주세요.', true); return; }
+      saveLog(name, { status: '보냄' });   // 누르는 즉시 낙관적으로 보냄 표시 · 발송기록 저장
+      return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
+    }
+    if (act === 'savephone') { savePhone(name); return; }
+  });
+
+  el('list').addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (t && t.getAttribute && t.getAttribute('data-act') === 'sel') {
+      var name = t.getAttribute('data-name');
+      if (t.checked) ST.selected[name] = true; else delete ST.selected[name];
+      updateBulkBar();
+    }
+  });
+
+  el('list').addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (!t || !t.classList || !t.classList.contains('memo')) return;
+    var name = t.getAttribute('data-name');
+    var val = t.value;
+    ensureProvisionalLog(name);
+    ST.logMap[name].memo = val;
+    paintCard(name);
+    clearTimeout(memoTimers[name]);
+    memoTimers[name] = setTimeout(function () {
+      saveLog(name, { memo: ST.logMap[name] ? ST.logMap[name].memo : val });
+    }, 600);
+  });
+
+  el('list').addEventListener('keydown', function (ev) {
+    var t = ev.target;
+    if (ev.key === 'Enter' && t && t.classList && t.classList.contains('phone')) {
+      ev.preventDefault();
+      savePhone(t.getAttribute('data-name'));
+    }
+  });
+
+  // 모달 공통: 닫기 버튼 · 바깥 클릭 · Esc
+  ['tplModal', 'setModal'].forEach(function (id) {
+    el(id).addEventListener('click', function (ev) {
+      if (ev.target === el(id)) { hideModal(id); return; }
+      var c = ev.target.closest ? ev.target.closest('[data-close]') : null;
+      if (c) hideModal(id);
+    });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (!el('tplModal').classList.contains('hidden')) hideModal('tplModal');
+      if (!el('setModal').classList.contains('hidden')) hideModal('setModal');
+    }
+  });
+
+  el('tplNew').addEventListener('click', function () {
+    ST.editingTplNew = true;
+    renderTplList();
+    var card = el('tplList').querySelector('.tplcard[data-id=""]');
+    if (card) { try { card.querySelector('.tplname').focus(); } catch (e) {} }
+  });
+  el('tplList').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-tplact]') : null;
+    if (!b) return;
+    tplAction(b.getAttribute('data-tplact'), b.getAttribute('data-id'), b.closest('.tplcard'));
+  });
+  el('setSave').addEventListener('click', saveSettings);
+  el('pinSave').addEventListener('click', savePin);
+
+  var reg = function () {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  };
+  if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
+}
+
+/* ───────────────────────── 시작 ───────────────────────── */
+function boot() {
+  bindEvents();
+  ST.token = tokGet();
+  ST.month = savedMonth();
+  if (ST.token) {
+    call('apiLoad', [{ month: ST.month }], function (r) {
+      el('lock').classList.add('hidden');
+      el('app').classList.remove('hidden');
+      applyData(r);
+    }, function (r) { showLock((r && r.message) || ''); });
+  } else {
+    showLock('');
+  }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
