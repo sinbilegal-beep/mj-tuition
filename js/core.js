@@ -126,33 +126,23 @@
   };
 
   /**
-   * 최종 문자 문구 조립.
+   * 최종 문자 문구 조립 (v3 — 원장님 실제 양식).
    *   options = { settings:{학원명,입금계좌,예금주,납부기한문구}, month:'12월',
    *               student:{name,fee,unpaid,binder,total}, templates:[선택한 공지 {name,content}], memo:'' }
+   *   순서: 인사 첫 줄 → 금액 영역(미납·바인더 0원도 3줄 모두) → 공지사항 → 입금계좌·납부기한(맨 마지막) → 메모
    */
   MT.buildMessage = function (o) {
     o = o || {};
     var st = o.settings || {};
     var stu = o.student || {};
-    var month = String(o.month || '');
-    var academy = String(st['학원명'] || MT.DEFAULT_ACADEMY).trim() || MT.DEFAULT_ACADEMY;
     var lines = [];
-    lines.push('[' + academy + '] ' + month + ' 교육비 안내');
+    lines.push(String(stu.name || '') + ' 학생의 교육비 및 공지사항입니다.');
     lines.push('');
-    lines.push(String(stu.name || '') + ' 학부모님, 안녕하세요.');
-    lines.push('');
-    lines.push('· 교육비: ' + MT.fmtWon(stu.fee));
-    if (Number(stu.unpaid || 0) > 0) lines.push('· 미납액: ' + MT.fmtWon(stu.unpaid));
-    if (Number(stu.binder || 0) > 0) lines.push('· 바인더: ' + MT.fmtWon(stu.binder));
-    lines.push('· 합계: ' + MT.fmtWon(stu.total));
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
-    var due = String(st['납부기한문구'] || '').trim();
-    if (bank || due) {
-      lines.push('');
-      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
-      if (due) lines.push('납부기한: ' + due);
-    }
+    lines.push('▶ 교육비: ' + MT.fmtWon(stu.fee));
+    lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
+    lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
+    lines.push('--------------------');
+    lines.push('✔ 합계: ' + MT.fmtWon(stu.total));
     var contents = [];
     (o.templates || []).forEach(function (t) {
       var c = String(t && t.content != null ? t.content : '').trim();
@@ -160,7 +150,16 @@
     });
     if (contents.length) {
       lines.push('');
+      lines.push('===== 공지사항 =====');
       lines.push(contents.join('\n\n'));
+    }
+    var bank = String(st['입금계좌'] || '').trim();
+    var holder = String(st['예금주'] || '').trim();
+    var due = String(st['납부기한문구'] || '').trim();
+    if (bank || due) {
+      lines.push('');
+      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (due) lines.push('납부기한: ' + due);
     }
     var memo = String(o.memo || '').trim();
     if (memo) {
