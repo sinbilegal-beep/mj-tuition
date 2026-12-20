@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v9';
+  MT.APPVER = 'v10';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -200,6 +200,62 @@
     return it;
   };
 
+  /* ───── v10 · '연락처 없음' 필터 · 📒 바인더 일괄 관리 ───── */
+  /** 바인더 일괄 체크 금액 (5,000원) */
+  MT.BINDER_AMOUNT = 5000;
+  /** 상태 필터 칩 목록 (v10 — '연락처 없음' 추가) */
+  MT.STATUS_FILTERS = ['전체', '미발송', '보냄', '미납 있음', '연락처 없음'];
+
+  /** 연락처 탭 [{name, phone}] → { 이름: '01012345678' (숫자만) } 맵 (번호가 빈 학생은 빈 문자열) */
+  MT.contactPhoneMap = function (contacts) {
+    var m = {};
+    (contacts || []).forEach(function (c) {
+      if (!c || !c.name) return;
+      m[String(c.name).trim()] = MT.digits(c.phone);
+    });
+    return m;
+  };
+  /** 이 학생에게 학부모 연락처가 있는지 (맵 기준) */
+  MT.hasContact = function (name, phoneMap) {
+    return !!(phoneMap && phoneMap[name]);
+  };
+  /** 학부모 연락처가 비어 있는 학생 수 */
+  MT.noContactCount = function (students, contacts) {
+    var pm = MT.contactPhoneMap(contacts), n = 0;
+    (students || []).forEach(function (s) { if (s && !pm[s.name]) n++; });
+    return n;
+  };
+  /** 📒 바인더 일괄 관리 초기 선택값 { 이름: 목표 바인더 금액 } — 5,000원이면 5000, 아니면 현재 값 그대로(변경 없음) */
+  MT.binderSelInit = function (students) {
+    var sel = {};
+    (students || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      var b = Number(s.binder) || 0;
+      sel[s.name] = (b === MT.BINDER_AMOUNT) ? MT.BINDER_AMOUNT : b;
+    });
+    return sel;
+  };
+  /** 체크박스 토글: 5,000원 ↔ 0원 */
+  MT.binderToggle = function (cur) { return (Number(cur) === MT.BINDER_AMOUNT) ? 0 : MT.BINDER_AMOUNT; };
+  /** 현재 저장값과 선택값이 다른 학생만 updates [{ student, binder }] 로 (변경 학생만 일괄 저장) */
+  MT.binderUpdates = function (students, sel) {
+    var out = [];
+    (students || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      if (!sel || !Object.prototype.hasOwnProperty.call(sel, s.name)) return;
+      var want = MT.amountInt(sel[s.name]);
+      var cur = MT.amountInt(s.binder);
+      if (want !== cur) out.push({ student: s.name, binder: want });
+    });
+    return out;
+  };
+  /** 선택값이 5,000원으로 체크된 학생 수 */
+  MT.binderCheckedCount = function (students, sel) {
+    var n = 0;
+    (students || []).forEach(function (s) { if (s && sel && Number(sel[s.name]) === MT.BINDER_AMOUNT) n++; });
+    return n;
+  };
+
   /* ───── v7 · 진도관리앱 학생 불러오기 · 휴원/퇴원 자동 숨김 ───── */
   /** 진도관리앱(학생DB) 상태가 휴원·퇴원이면 교육비 앱에서 자동으로 숨김 */
   MT.isProgressHidden = function (status) {
@@ -356,21 +412,25 @@
   /** 미납 있음 = 미납액 또는 바인더가 0 이 아님 */
   MT.hasUnpaid = function (stu) { return Number(stu && stu.unpaid || 0) > 0 || Number(stu && stu.binder || 0) > 0; };
 
-  MT.filterStudents = function (students, logMap, filter, query) {
+  MT.filterStudents = function (students, logMap, filter, query, contacts) {
+    var pm = (filter === '연락처 없음') ? MT.contactPhoneMap(contacts) : null;
     return (students || []).filter(function (s) {
       if (filter === '미발송' && MT.statusOf(logMap[s.name]) === '보냄') return false;
       if (filter === '보냄' && MT.statusOf(logMap[s.name]) !== '보냄') return false;
       if (filter === '미납 있음' && !MT.hasUnpaid(s)) return false;
+      if (filter === '연락처 없음' && MT.hasContact(s.name, pm)) return false;
       return MT.matches(s.name, query);
     });
   };
 
-  MT.counts = function (students, logMap) {
-    var c = { total: 0, sent: 0, unsent: 0, unpaid: 0 };
+  MT.counts = function (students, logMap, contacts) {
+    var c = { total: 0, sent: 0, unsent: 0, unpaid: 0, noContact: 0 };
+    var pm = MT.contactPhoneMap(contacts);
     (students || []).forEach(function (s) {
       c.total++;
       if (MT.statusOf(logMap[s.name]) === '보냄') c.sent++; else c.unsent++;
       if (MT.hasUnpaid(s)) c.unpaid++;
+      if (!MT.hasContact(s.name, pm)) c.noContact++;
     });
     return c;
   };

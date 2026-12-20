@@ -13,6 +13,7 @@ var ST = {
   allStudents: [], hiddenCount: 0,   // v7 — apiLoad 원본 학생 전체 · 진도관리앱 기준 휴원·퇴원으로 숨긴 인원
   teacher: '', school: '',           // v9 — 선생님 반 필터('' | '정현' | '민지애') · 학부 필터('' | 'high' | 'middle')
   roster: { tab: 'current', q: '' }, // v9 — 👥 명단 관리 모달 상태
+  binder: { q: '', sel: {}, busy: false },   // v10 — 📒 바인더 관리 모달 상태 (검색어 · 학생별 목표 바인더 금액 · 저장 중)
   addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
   imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false }   // v7 — 진도관리앱에서 불러오기 상태
 };
@@ -317,7 +318,7 @@ function cardHtml(s) {
 }
 
 function renderList() {
-  var shown = MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q);
+  var shown = MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
   var groups = MT.groupStudents(shown, { sort: ST.sort, dir: ST.dir });
   var html = '', total = 0;
   groups.forEach(function (g) {
@@ -512,8 +513,8 @@ function updateSummary() {
 
 function updateFilters() {
   updateRosterFilters();
-  var c = MT.counts(rosterStudents(), ST.logMap);
-  var items = [['전체', c.total], ['미발송', c.unsent], ['보냄', c.sent], ['미납 있음', c.unpaid]];
+  var c = MT.counts(rosterStudents(), ST.logMap, ST.contacts);
+  var items = [['전체', c.total], ['미발송', c.unsent], ['보냄', c.sent], ['미납 있음', c.unpaid], ['연락처 없음', c.noContact]];
   el('filters').innerHTML = items.map(function (it) {
     var on = ST.filter === it[0];
     return '<button type="button" class="chip fchip' + (on ? ' on' : '') + '" data-f="' + MT.esc(it[0]) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(it[0]) + ' <b>' + it[1] + '</b></button>';
@@ -612,6 +613,35 @@ function saveLog(name, patch, done) {
   });
 }
 
+/* ───────────────────────── v10 · 📱 문자 보내기 자동 '보냄' ───────────────────────── */
+/** 📱 문자 보내기 클릭 순간 — 아직 미발송이면 낙관적으로 '보냄' 체크를 켜고 apiMarkSent 로 저장합니다.
+ *  실수로 눌렀을 때는 기존 보냄/미발송 토글 버튼(act=toggle)으로 되돌릴 수 있습니다. */
+function markSent(name) {
+  var cur = ST.logMap[name];
+  var log = cur
+    ? { month: ST.month, student: name, noticeIds: MT.parseIds(cur.noticeIds), memo: cur.memo || '', status: '보냄', sentAt: cur.sentAt || '' }
+    : { month: ST.month, student: name, noticeIds: MT.resolveNoticeIds(name, ST.logMap, ST.templates), memo: '', status: '보냄', sentAt: '' };
+  var prev = cur ? JSON.parse(JSON.stringify(cur)) : null;
+  ST.logMap[name] = log;
+  ST.seq[name] = (ST.seq[name] || 0) + 1;
+  var mySeq = ST.seq[name];
+  bumpWrite();
+  paintCard(name); updateFilters(); updateSummary(); cacheNow();
+  call('apiMarkSent', [{ month: ST.month, student: name, noticeIds: log.noticeIds, memo: log.memo }], function (r) {
+    if (ST.seq[name] !== mySeq) return;
+    var sv = r.log;
+    ST.logMap[name] = { month: sv.month, student: sv.student, noticeIds: sv.noticeIds, memo: sv.memo, status: sv.status, sentAt: sv.sentAt };
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); cacheNow();
+  }, function (r) {
+    if (ST.seq[name] !== mySeq) return;
+    if (prev) ST.logMap[name] = prev; else delete ST.logMap[name];
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); cacheNow();
+    toast((r && r.message) || '보냄 표시를 저장하지 못했습니다.', true);
+  });
+}
+
 function toggleTemplate(name, id) {
   var cur = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
   var set = {}; cur.forEach(function (x) { set[x] = true; });
@@ -636,7 +666,10 @@ function savePhone(name) {
     for (var i = 0; i < ST.contacts.length; i++) if (ST.contacts[i].name === name) { ST.contacts[i].phone = r.contact.phone; found = true; break; }
     if (!found) ST.contacts.push({ name: name, phone: r.contact.phone, note: '' });
     bumpWrite();
-    paintCard(name); cacheNow();
+    // v10 — 연락처를 저장하면 '연락처 없음' 칩 건수도 바로 갱신, 그 필터 중이면 번호가 생긴 카드를 목록에서 즉시 뺍니다
+    updateFilters();
+    if (ST.filter === '연락처 없음') renderList(); else paintCard(name);
+    updateSummary(); cacheNow();
     toast(r.contact.phone ? '연락처를 저장했습니다.' : '연락처를 비웠습니다.');
   }, function (r) { toast((r && r.message) || '연락처를 저장하지 못했습니다.', true); });
 }
@@ -933,6 +966,111 @@ function addDirectStudent() {
   });
 }
 
+/* ───────────────────────── v10 · 📒 바인더 일괄 관리 모달 ───────────────────────── */
+/** 모달을 열 때 — 현재 월 학생 전체의 바인더 상태(5,000원 체크)로 선택값을 초기화 */
+function openBinderModal() {
+  ST.binder.q = '';
+  ST.binder.busy = false;
+  ST.binder.sel = MT.binderSelInit(ST.students);
+  el('binderQ').value = '';
+  el('binderMonth').textContent = ST.month;
+  el('binderCount').textContent = String(ST.students.length);
+  showModal('binderModal');
+  renderBinderList();
+}
+function binderRowHtml(s) {
+  var name = s.name;
+  var cur = Number(s.binder) || 0;
+  var want = Number(ST.binder.sel[name]);
+  var on = want === MT.BINDER_AMOUNT;
+  var chg = want !== cur;
+  var g = MT.gradeLabel(s.grade);
+  var sc = MT.gradeSchool(g);
+  var gb = g ? '<span class="gradebadge' + (sc === 'high' ? ' high' : (sc === 'middle' ? ' mid' : '')) + '">' + MT.esc(g) + '</span>' : '';
+  var tb = teacherBadgeHtml(s) || '<span class="teacherbadge none">반 미지정</span>';
+  var custom = (cur > 0 && cur !== MT.BINDER_AMOUNT) ? '<span class="bcur">현재 ' + MT.fmtWon(cur) + '</span>' : '';
+  return '<div class="brow' + (on ? ' on' : '') + (chg ? ' chg' : '') + '" data-name="' + MT.esc(name) + '">' +
+    '<div class="bmain"><span class="bnm">' + MT.esc(name) + '</span>' + gb + tb + custom + '</div>' +
+    '<label class="bchk"><input type="checkbox" data-bchk="' + MT.esc(name) + '"' + (on ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 바인더 5,000원"><span>바인더 ' + MT.fmtWon(MT.BINDER_AMOUNT) + '</span></label>' +
+  '</div>';
+}
+function renderBinderList() {
+  var q = ST.binder.q || '';
+  var list = ST.students.filter(function (s) { return MT.matches(s.name, q); });
+  el('binderCount').textContent = String(ST.students.length);
+  if (!list.length) {
+    el('binderList').innerHTML = '<p class="noimp">' + (ST.students.length ? '검색 결과가 없습니다.' : '이 달 명단이 비어 있습니다.') + '</p>';
+  } else {
+    el('binderList').innerHTML = list.map(binderRowHtml).join('');
+  }
+  updateBinderFoot();
+}
+/** 현재 바꿀 학생 목록 — 저장된 바인더와 체크 상태가 다른 학생만 */
+function binderUpdatesNow() { return MT.binderUpdates(ST.students, ST.binder.sel); }
+function updateBinderFoot() {
+  var ups = binderUpdatesNow();
+  var checked = MT.binderCheckedCount(ST.students, ST.binder.sel);
+  el('binderInfo').textContent = '5,000원 체크 ' + checked + '명 · 변경 ' + ups.length + '명';
+  var b = el('binderSave');
+  b.disabled = ST.binder.busy || ups.length === 0;
+  b.textContent = ST.binder.busy ? '저장하는 중…' : '적용 및 저장';
+}
+function paintBinderRow(name) {
+  var row = el('binderList').querySelector('.brow[data-name="' + (window.CSS && CSS.escape ? CSS.escape(name) : name) + '"]');
+  if (!row) return;
+  var s = studentByName(name);
+  if (!s) return;
+  var want = Number(ST.binder.sel[name]);
+  row.classList.toggle('on', want === MT.BINDER_AMOUNT);
+  row.classList.toggle('chg', want !== (Number(s.binder) || 0));
+}
+/** 적용 및 저장 — 바뀐 학생만 낙관적으로 먼저 반영하고 apiBatchBinders 로 한 번에 저장 (실패 시 롤백 + 모달 복원) */
+function saveBinders() {
+  if (ST.binder.busy) return;
+  var updates = binderUpdatesNow();
+  if (!updates.length) { toast('바뀐 학생이 없습니다. 체크한 학생만 저장됩니다.', true); return; }
+  var prev = {};
+  updates.forEach(function (u) {
+    var s = studentByName(u.student);
+    if (s) prev[u.student] = { binder: Number(s.binder) || 0, total: Number(s.total) || 0 };
+  });
+  ST.binder.busy = true;
+  updateBinderFoot();
+  // 낙관적 UI — 카드·합계·요약을 즉시 바꾸고 모달은 닫습니다
+  updates.forEach(function (u) {
+    var s = studentByName(u.student);
+    if (!s) return;
+    s.binder = MT.amountInt(u.binder);
+    s.total = MT.amountTotal(s.fee, s.unpaid, s.binder);
+  });
+  bumpWrite();
+  hideModal('binderModal');
+  updateFilters(); renderList(); updateBulkBar(); updateSummary(); cacheNow();
+  call('apiBatchBinders', [{ month: ST.month, updates: updates }], function (r) {
+    ST.binder.busy = false;
+    (r.updated || []).forEach(function (u) {
+      var s = studentByName(u.student);
+      if (!s) return;
+      s.binder = MT.amountInt(u.binder);
+      s.total = (u.total != null) ? Number(u.total) : MT.amountTotal(s.fee, s.unpaid, s.binder);
+    });
+    bumpWrite();
+    updateFilters(); renderList(); updateBulkBar(); updateSummary(); cacheNow();
+    toast((r.count || updates.length) + '명의 바인더를 저장했습니다.');
+  }, function (r) {
+    ST.binder.busy = false;
+    updates.forEach(function (u) {
+      var s = studentByName(u.student);
+      if (s && prev[u.student]) { s.binder = prev[u.student].binder; s.total = prev[u.student].total; }
+    });
+    bumpWrite();
+    updateFilters(); renderList(); updateBulkBar(); updateSummary(); cacheNow();
+    showModal('binderModal');
+    renderBinderList();
+    toast((r && r.message) || '바인더를 저장하지 못했습니다.', true);
+  });
+}
+
 /* ───────────────────────── 공지사항 관리 모달 ───────────────────────── */
 function showModal(id) { el(id).classList.remove('hidden'); document.body.classList.add('modalopen'); }
 function hideModal(id) { el(id).classList.add('hidden'); document.body.classList.remove('modalopen'); }
@@ -1049,6 +1187,7 @@ function bindEvents() {
   });
   el('btnNextMonth').addEventListener('click', createNextMonth);
   el('btnRoster').addEventListener('click', openRosterModal);
+  el('btnBinder').addEventListener('click', openBinderModal);
   el('btnCsv').addEventListener('click', downloadCsv);
   el('btnTpl').addEventListener('click', openTplModal);
   el('btnSet').addEventListener('click', openSetModal);
@@ -1113,6 +1252,23 @@ function bindEvents() {
   });
   el('rosterModal').addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && (ev.target === el('addName') || ev.target === el('addPhone'))) { ev.preventDefault(); addDirectStudent(); }
+  });
+
+  // v10 — 📒 바인더 관리 모달: 검색 · 체크박스 토글 · 적용 및 저장
+  el('binderQ').addEventListener('input', function () { ST.binder.q = el('binderQ').value; renderBinderList(); });
+  el('binderList').addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute || !t.getAttribute('data-bchk')) return;
+    var name = t.getAttribute('data-bchk');
+    ST.binder.sel[name] = t.checked ? MT.BINDER_AMOUNT : 0;
+    paintBinderRow(name);
+    updateBinderFoot();
+  });
+  el('binderSave').addEventListener('click', saveBinders);
+  el('binderModal').addEventListener('click', function (ev) {
+    if (ev.target === el('binderModal')) { if (!ST.binder.busy) hideModal('binderModal'); return; }
+    var cl = ev.target.closest ? ev.target.closest('[data-close]') : null;
+    if (cl && !ST.binder.busy) hideModal('binderModal');
   });
 
   // v7 — 진도관리앱에서 불러오기: 체크·단가 칩·전체 선택·추가
@@ -1219,7 +1375,8 @@ function bindEvents() {
           if (pSms && pSms.catch) pSms.catch(function () {});
         }
       } catch (e) {}
-      saveLog(name, { status: '보냄' });   // 누르는 즉시 낙관적으로 보냄 표시 · 발송기록 저장
+      // v10 — 문자 보내기를 누르면 자동으로 '보냄' 체크 (아직 미발송인 경우만 · 이미 보냈으면 다시 저장하지 않음)
+      if (MT.statusOf(ST.logMap[name]) !== '보냄') markSent(name);
       return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
     }
     if (act === 'savephone') { savePhone(name); return; }
@@ -1289,6 +1446,7 @@ function bindEvents() {
       if (!el('tplModal').classList.contains('hidden')) hideModal('tplModal');
       if (!el('setModal').classList.contains('hidden')) hideModal('setModal');
       if (!el('rosterModal').classList.contains('hidden')) hideModal('rosterModal');
+      if (!el('binderModal').classList.contains('hidden') && !ST.binder.busy) hideModal('binderModal');
     }
   });
 

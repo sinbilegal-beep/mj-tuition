@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=9">
+<link rel="stylesheet" href="css/app.css?v=10">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v9</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v10</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -33,7 +33,7 @@
         <div class="logo">₩</div>
         <div>
           <div class="title">엠앤제이 교육비 문자</div>
-          <div class="sub"><span class="ver" id="hdrVer">v9</span> · 원장님 전용 · <span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
+          <div class="sub"><span class="ver" id="hdrVer">v10</span> · 원장님 전용 · <span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
         </div>
       </div>
       <div class="topbtns">
@@ -52,6 +52,7 @@
         <button id="btnNextMonth" class="btn" type="button">+ 다음 달 탭 만들기</button>
         <div class="spacer"></div>
         <button id="btnRoster" class="btn" type="button" title="현재 명단 보기 · 제외 · 직접 추가 · 진도관리앱에서 불러오기 · 다시 넣기">👥 명단 관리</button>
+        <button id="btnBinder" class="btn" type="button" title="여러 학생의 바인더 5,000원을 한 화면에서 체크해 한 번에 저장">📒 바인더 관리</button>
         <button id="btnCsv" class="btn" type="button">📥 일괄발송 CSV</button>
       </div>
       <div class="tbrow tbrow2 rfrow">
@@ -175,7 +176,21 @@
 
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="js/core.js?v=9"></script>
-<script src="js/app.js?v=9"></script>
+<!-- ───────── 📒 바인더 관리 (여러 명 일괄 체크) ───────── -->
+<div id="binderModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="binderTitle">
+  <div class="sheet wide">
+    <div class="mhead"><h2 id="binderTitle">📒 바인더 관리</h2><button class="x" type="button" data-close="binderModal" aria-label="닫기">✕</button></div>
+    <p class="mdesc"><b id="binderMonth">-</b> 교육비 명단 <b id="binderCount">0</b>명입니다. 바인더 <b>5,000원</b>인 학생을 한 화면에서 톡톡 체크한 뒤 <b>적용 및 저장</b>을 누르면 바뀐 학생만 한 번에 저장됩니다. 합계는 교육비 + 미납액 + 바인더로 자동 계산됩니다.</p>
+    <input id="binderQ" class="search rsearch" type="search" placeholder="학생 이름·초성 검색" aria-label="바인더 명단 검색">
+    <div id="binderList" class="rlist blist"></div>
+    <div class="mfoot bfoot">
+      <span id="binderInfo" class="impinfo">변경 0명</span>
+      <button id="binderSave" class="btn primary" type="button" disabled>적용 및 저장</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/core.js?v=10"></script>
+<script src="js/app.js?v=10"></script>
 </body>
 </html>
