@@ -11,7 +11,10 @@ var ST = {
   sort: 'grade', dir: 'asc',     // v6 — 명단 정렬 (학년순 중·고등 구분 / 가나다순 · 오름·내림)
   loadSeq: 0, writeSeq: 0,       // v6 — 늦게 도착한 응답·동기화가 최신 화면/수정을 덮지 않게 하는 세대 번호
   allStudents: [], hiddenCount: 0,   // v7 — apiLoad 원본 학생 전체 · 진도관리앱 기준 휴원·퇴원으로 숨긴 인원
-  imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false }   // v7 — ➕ 학생 불러오기 모달 상태
+  teacher: '', school: '',           // v9 — 선생님 반 필터('' | '정현' | '민지애') · 학부 필터('' | 'high' | 'middle')
+  roster: { tab: 'current', q: '' }, // v9 — 👥 명단 관리 모달 상태
+  addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
+  imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false }   // v7 — 진도관리앱에서 불러오기 상태
 };
 var memoTimers = {};
 
@@ -204,6 +207,8 @@ function studentByName(name) {
   for (var i = 0; i < ST.students.length; i++) if (ST.students[i].name === name) return ST.students[i];
   return null;
 }
+/** v9 — 상단 반·학부 필터를 적용한 학생 목록 (상태 필터·검색 전 단계) */
+function rosterStudents() { return MT.filterRoster(ST.students, ST.teacher, ST.school); }
 function phoneOf(name) {
   for (var i = 0; i < ST.contacts.length; i++) if (ST.contacts[i].name === name) return ST.contacts[i].phone || '';
   return '';
@@ -280,7 +285,7 @@ function cardHtml(s) {
   return '<article class="card' + (sent ? ' sent' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
     '<div class="chead">' +
       '<label class="cbx" title="여러 명 선택(일괄 공지)"><input type="checkbox" data-act="sel" data-name="' + MT.esc(name) + '"' + (ST.selected[name] ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 선택"></label>' +
-      '<div class="who"><span class="nm">' + MT.esc(name) + '</span>' + gradeBadgeHtml(s) + '</div>' +
+      '<div class="who"><span class="nm">' + MT.esc(name) + '</span>' + gradeBadgeHtml(s) + teacherBadgeHtml(s) + '</div>' +
       '<div class="badges">' + badgesHtml(s, name) + '</div>' +
     '</div>' +
     '<div class="feeswrap">' +
@@ -312,7 +317,7 @@ function cardHtml(s) {
 }
 
 function renderList() {
-  var shown = MT.filterStudents(ST.students, ST.logMap, ST.filter, ST.q);
+  var shown = MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q);
   var groups = MT.groupStudents(shown, { sort: ST.sort, dir: ST.dir });
   var html = '', total = 0;
   groups.forEach(function (g) {
@@ -354,6 +359,13 @@ function gradeBadgeHtml(s) {
   if (!g) return '';
   var sc = MT.gradeSchool(g);
   return '<span class="gradebadge' + (sc === 'high' ? ' high' : (sc === 'middle' ? ' mid' : '')) + '" data-grade="' + MT.esc(g) + '">' + MT.esc(g) + '</span>';
+}
+/** v9 — 이름 옆 작은 선생님(반) 배지: 정현(파랑) · 민지애(분홍) · 비면 없음 */
+function teacherBadgeHtml(s) {
+  var t = MT.teacherLabel(s && s.teacher);
+  if (!t) return '';
+  var cls = t === '정현' ? ' jung' : (t === '민지애' ? ' min' : '');
+  return '<span class="teacherbadge' + cls + '" data-teacher="' + MT.esc(t) + '">' + MT.esc(t) + '</span>';
 }
 
 function cardEl(name) {
@@ -490,20 +502,48 @@ function saveAmounts(name, next) {
 }
 
 function updateSummary() {
-  var c = MT.counts(ST.students, ST.logMap);
-  var text = [ST.month, '전체 ' + c.total + '명', '보냄 ' + c.sent, '미발송 ' + c.unsent, '미납 있음 ' + c.unpaid].join(' · ');
+  var c = MT.counts(rosterStudents(), ST.logMap);
+  var scope = MT.rosterScopeLabel(ST.teacher, ST.school);
+  var text = [ST.month].concat(scope ? [scope] : [], ['전체 ' + c.total + '명', '보냄 ' + c.sent, '미발송 ' + c.unsent, '미납 있음 ' + c.unpaid]).join(' · ');
   var warn = !String(ST.settings['입금계좌'] || '').trim() ? ' <span class="warn">⚠️ 입금계좌가 비어 있어 문구에 계좌가 빠집니다 — ⚙️ 설정에서 입력하세요</span>' : '';
   var hid = ST.hiddenCount > 0 ? ' <span class="hiddenhint" id="hiddenHint">· ⏸️ 휴원·퇴원 ' + ST.hiddenCount + '명 숨김</span>' : '';
   el('summary').innerHTML = '<span>' + MT.esc(text) + '</span>' + hid + warn;
 }
 
 function updateFilters() {
-  var c = MT.counts(ST.students, ST.logMap);
+  updateRosterFilters();
+  var c = MT.counts(rosterStudents(), ST.logMap);
   var items = [['전체', c.total], ['미발송', c.unsent], ['보냄', c.sent], ['미납 있음', c.unpaid]];
   el('filters').innerHTML = items.map(function (it) {
     var on = ST.filter === it[0];
     return '<button type="button" class="chip fchip' + (on ? ' on' : '') + '" data-f="' + MT.esc(it[0]) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(it[0]) + ' <b>' + it[1] + '</b></button>';
   }).join('');
+}
+
+/** v9 — 상단 반(선생님)·학부 필터 칩 (건수는 반대쪽 필터 안에서 셈) */
+function updateRosterFilters() {
+  var tCounts = MT.teacherCounts(ST.students, ST.school);
+  var sCounts = MT.schoolCounts(ST.students, ST.teacher);
+  el('teacherFilters').innerHTML = '<span class="slab">반</span>' + MT.TEACHER_FILTERS.map(function (f) {
+    var on = (ST.teacher || '') === f.key;
+    return '<button type="button" class="chip fchip rchip' + (on ? ' on' : '') + '" data-tf="' + MT.esc(f.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(f.label) + ' <b>' + (tCounts[f.key] || 0) + '</b></button>';
+  }).join('');
+  el('schoolFilters').innerHTML = '<span class="slab">학부</span>' + MT.SCHOOL_FILTERS.map(function (f) {
+    var on = (ST.school || '') === f.key;
+    return '<button type="button" class="chip fchip rchip' + (on ? ' on' : '') + '" data-sf="' + MT.esc(f.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(f.label) + ' <b>' + (sCounts[f.key] || 0) + '</b></button>';
+  }).join('');
+}
+function rosterPrefsLoad() {
+  try {
+    ST.teacher = MT.parseTeacherPref(localStorage.getItem(MT.TEACHER_KEY));
+    ST.school = MT.parseSchoolPref(localStorage.getItem(MT.SCHOOL_KEY));
+  } catch (e) { ST.teacher = ''; ST.school = ''; }
+}
+function rosterPrefsSave() {
+  try {
+    localStorage.setItem(MT.TEACHER_KEY, ST.teacher || '');
+    localStorage.setItem(MT.SCHOOL_KEY, ST.school || '');
+  } catch (e) {}
 }
 
 /* ───────────────────────── 선택 · 일괄 공지 ───────────────────────── */
@@ -703,12 +743,11 @@ function renderImpList() {
   box.innerHTML = ST.imp.missing.map(impRowHtml).join('');
   updateImpFoot();
 }
-function openImpModal() {
+function loadImpMissing() {
   ST.imp = { missing: [], sel: {}, fee: {}, loading: true, busy: false };
   el('impMonth').textContent = ST.month;
   el('impList').innerHTML = '<p class="imploading">진도관리앱 학생DB를 불러오는 중…</p>';
   el('impInfo').textContent = '선택 0명'; el('impAll').disabled = true; el('impAdd').disabled = true;
-  showModal('impModal');
   call('apiGetProgressMissing', [{ month: ST.month }], function (r) {
     ST.imp.loading = false;
     ST.imp.missing = r.missing || [];
@@ -737,17 +776,159 @@ function addImportedStudents() {
   call('apiAddStudents', [{ month: ST.month, items: items }], function (r) {
     ST.imp.busy = false;
     ST.allStudents = r.students || ST.allStudents;
-    ST.students = MT.visibleStudents(ST.allStudents);
-    ST.hiddenCount = ST.allStudents.length - ST.students.length;
     ST.contacts = r.contacts || ST.contacts;
-    bumpWrite();
-    el('hdrMonth').textContent = ST.month + ' · ' + ST.students.length + '명';
-    updateFilters(); renderList(); updateBulkBar(); cacheNow();
-    hideModal('impModal');
+    refreshRosterUi();
+    var added = r.added || [];
+    ST.imp.missing = ST.imp.missing.filter(function (x) { return added.indexOf(x.name) < 0; });
+    added.forEach(function (n) { delete ST.imp.sel[n]; delete ST.imp.fee[n]; });
+    renderImpList(); renderRosterList(); renderRestoreList();
     var n = r.count || items.length;
     toast(n + '명을 ' + ST.month + ' 목록에 추가했습니다.' + (r.skipped && r.skipped.length ? ' (이미 있던 ' + r.skipped.length + '명 제외)' : ''));
   }, function (r) {
     ST.imp.busy = false; updateImpFoot();
+    toast((r && r.message) || '학생을 추가하지 못했습니다.', true);
+  });
+}
+
+/* ───────────────────────── v9 · 👥 명단 관리 모달 (현재 명단 · 추가 · 복구) ───────────────────────── */
+/** 명단이 바뀐 뒤(제외·추가·복구) 헤더·필터·목록·요약·캐시를 한 번에 맞춥니다 */
+function refreshRosterUi() {
+  ST.students = MT.visibleStudents(ST.allStudents);
+  ST.hiddenCount = ST.allStudents.length - ST.students.length;
+  bumpWrite();
+  el('hdrMonth').textContent = ST.month + ' · ' + ST.students.length + '명';
+  updateFilters(); renderList(); updateBulkBar(); cacheNow();
+}
+function openRosterModal() {
+  ST.roster.q = '';
+  el('rosterQ').value = '';
+  showModal('rosterModal');
+  setRosterTab('current');
+}
+function setRosterTab(tab) {
+  ST.roster.tab = (tab === 'add') ? 'add' : 'current';
+  el('rosterMonth').textContent = ST.month;
+  var tabs = el('rosterModal').querySelectorAll('[data-rtab]');
+  for (var i = 0; i < tabs.length; i++) {
+    var on = tabs[i].getAttribute('data-rtab') === ST.roster.tab;
+    tabs[i].classList.toggle('on', on);
+    tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  var panels = el('rosterModal').querySelectorAll('[data-rpanel]');
+  for (var j = 0; j < panels.length; j++) panels[j].classList.toggle('hidden', panels[j].getAttribute('data-rpanel') !== ST.roster.tab);
+  if (ST.roster.tab === 'current') { renderRosterList(); }
+  else { renderAddFeeChips(); renderRestoreList(); loadImpMissing(); }
+}
+function rosterRowHtml(s) {
+  var name = s.name;
+  var g = MT.gradeLabel(s.grade);
+  var sc = MT.gradeSchool(g);
+  var t = MT.teacherLabel(s.teacher);
+  var gb = g ? '<span class="gradebadge' + (sc === 'high' ? ' high' : (sc === 'middle' ? ' mid' : '')) + '">' + MT.esc(g) + '</span>' : '';
+  var tb = t ? '<span class="teacherbadge' + (t === '정현' ? ' jung' : (t === '민지애' ? ' min' : '')) + '">' + MT.esc(t) + '</span>' : '<span class="teacherbadge none">반 미지정</span>';
+  var ph = MT.digits(phoneOf(name)) ? '<span class="rphone yes">📱 연락처 있음</span>' : '<span class="rphone no">연락처 없음</span>';
+  return '<div class="rrow" data-name="' + MT.esc(name) + '">' +
+    '<div class="rmain"><span class="rnm">' + MT.esc(name) + '</span>' + gb + tb + '</div>' +
+    '<span class="rfee">' + MT.fmtWon(s.fee) + '</span>' + ph +
+    '<button class="btn sm danger" type="button" data-ract="remove" data-name="' + MT.esc(name) + '" title="' + MT.esc(ST.month) + ' 명단에서 제외 (연락처 번호는 유지)">제외</button>' +
+  '</div>';
+}
+function renderRosterList() {
+  el('rosterCount').textContent = String(ST.students.length);
+  el('rosterMonth').textContent = ST.month;
+  var q = ST.roster.q || '';
+  var list = ST.students.filter(function (s) { return MT.matches(s.name, q); });
+  if (!list.length) {
+    el('rosterList').innerHTML = '<p class="noimp">' + (ST.students.length ? '검색 결과가 없습니다.' : '이 달 명단이 비어 있습니다. ‘➕ 추가 · 복구’에서 학생을 추가해 보세요.') + '</p>';
+    return;
+  }
+  el('rosterList').innerHTML = list.map(rosterRowHtml).join('');
+}
+function renderAddFeeChips() {
+  el('addFeeChips').innerHTML = MT.FEE_PRESETS.map(function (v) {
+    var on = Number(ST.addFee) === v;
+    return '<button type="button" class="chip addchip' + (on ? ' on' : '') + '" data-addfee="' + v + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(MT.feePresetLabel(v)) + '</button>';
+  }).join('');
+}
+function renderRestoreList() {
+  var list = MT.restoreCandidates(ST.contacts, ST.allStudents);
+  if (!list.length) {
+    el('restoreList').innerHTML = '<p class="noimp">다시 넣을 학생이 없습니다.</p>';
+    return;
+  }
+  el('restoreList').innerHTML = list.map(function (c) {
+    var phone = MT.digits(c.phone) ? '<span class="rphone yes">📱 ' + MT.esc(c.phone) + '</span>' : '<span class="rphone no">연락처 없음</span>';
+    return '<div class="rrow" data-name="' + MT.esc(c.name) + '">' +
+      '<div class="rmain"><span class="rnm">' + MT.esc(c.name) + '</span>' + phone + '</div>' +
+      '<button class="btn sm primary" type="button" data-ract="restore" data-name="' + MT.esc(c.name) + '">↩️ 다시 넣기</button>' +
+    '</div>';
+  }).join('');
+}
+/** 제외 — confirm 후 낙관적으로 즉시 목록에서 빼고 apiRemoveStudent 호출 (실패 시 되돌림) */
+function removeStudent(name) {
+  if (!name) return;
+  if (!confirm(name + ' 학생을 ' + ST.month + ' 명단에서 제외할까요?\n(연락처 탭의 번호는 남아 있어 ‘➕ 추가 · 복구’에서 다시 넣을 수 있습니다.)')) return;
+  var oldAll = ST.allStudents.slice();
+  ST.allStudents = ST.allStudents.filter(function (s) { return s.name !== name; });
+  delete ST.selected[name];
+  refreshRosterUi();
+  renderRosterList(); renderRestoreList();
+  call('apiRemoveStudent', [{ month: ST.month, student: name }], function (r) {
+    toast(name + ' 학생을 ' + ST.month + ' 명단에서 제외했습니다. (‘추가 · 복구’에서 다시 넣을 수 있어요)');
+  }, function (r) {
+    ST.allStudents = oldAll;
+    refreshRosterUi();
+    renderRosterList(); renderRestoreList();
+    toast((r && r.message) || '학생을 제외하지 못했습니다.', true);
+  });
+}
+/** 다시 넣기 — 연락처 탭에 남아 있는 학생을 기본 단가 50만원으로 원클릭 추가 (apiAddStudents) */
+function restoreStudent(name) {
+  if (!name || ST.restoreBusy[name]) return;
+  ST.restoreBusy[name] = true;
+  call('apiAddStudents', [{ month: ST.month, items: [{ name: name, tuition: MT.RESTORE_FEE_DEFAULT, binder: 0 }] }], function (r) {
+    delete ST.restoreBusy[name];
+    if (r.students) ST.allStudents = r.students;
+    if (r.contacts) ST.contacts = r.contacts;
+    refreshRosterUi();
+    ST.imp.missing = (ST.imp.missing || []).filter(function (x) { return x.name !== name; });
+    renderRosterList(); renderRestoreList(); renderImpList();
+    if (r.skipped && r.skipped.length) toast(name + ' 학생은 이미 ' + ST.month + ' 명단에 있습니다.', true);
+    else toast(name + ' 학생을 ' + ST.month + ' 명단에 다시 넣었습니다. (단가 ' + MT.fmtWon(MT.RESTORE_FEE_DEFAULT) + ' · 카드에서 수정 가능)');
+  }, function (r) {
+    delete ST.restoreBusy[name];
+    toast((r && r.message) || '학생을 다시 넣지 못했습니다.', true);
+  });
+}
+/** 직접 학생 추가 — 이름 + 단가 칩 + 연락처(선택) → apiAddStudents */
+function addDirectStudent() {
+  if (ST.directBusy) return;
+  var name = String(el('addName').value || '').trim();
+  var phone = String(el('addPhone').value || '').trim();
+  if (!name) { toast('학생 이름을 입력해 주세요.', true); try { el('addName').focus(); } catch (e) {} return; }
+  if (!MT.validPhone(phone)) { toast('연락처 형식을 확인해 주세요. (예: 010-1234-5678)', true); try { el('addPhone').focus(); } catch (e) {} return; }
+  var it = MT.directAddItem(name, ST.addFee, phone);
+  if (!it) { toast('학생 이름을 입력해 주세요.', true); return; }
+  ST.directBusy = true;
+  el('addDirect').disabled = true; el('addDirect').textContent = '추가하는 중…';
+  call('apiAddStudents', [{ month: ST.month, items: [it] }], function (r) {
+    ST.directBusy = false;
+    el('addDirect').disabled = false; el('addDirect').textContent = '추가';
+    if (r.students) ST.allStudents = r.students;
+    if (r.contacts) ST.contacts = r.contacts;
+    refreshRosterUi();
+    var added = r.added || [];
+    ST.imp.missing = (ST.imp.missing || []).filter(function (x) { return added.indexOf(x.name) < 0; });
+    renderImpList(); renderRosterList(); renderRestoreList();
+    if (r.skipped && r.skipped.length) {
+      toast('이미 ' + ST.month + ' 명단에 있는 학생입니다: ' + r.skipped.join(', '), true);
+      return;
+    }
+    el('addName').value = ''; el('addPhone').value = '';
+    toast(name + ' 학생을 ' + ST.month + ' 명단에 추가했습니다.' + (phone ? ' (연락처 저장)' : ''));
+  }, function (r) {
+    ST.directBusy = false;
+    el('addDirect').disabled = false; el('addDirect').textContent = '추가';
     toast((r && r.message) || '학생을 추가하지 못했습니다.', true);
   });
 }
@@ -867,7 +1048,7 @@ function bindEvents() {
     if (m && m !== ST.month) loadMonth(m);
   });
   el('btnNextMonth').addEventListener('click', createNextMonth);
-  el('btnImport').addEventListener('click', openImpModal);
+  el('btnRoster').addEventListener('click', openRosterModal);
   el('btnCsv').addEventListener('click', downloadCsv);
   el('btnTpl').addEventListener('click', openTplModal);
   el('btnSet').addEventListener('click', openSetModal);
@@ -877,6 +1058,24 @@ function bindEvents() {
     if (!t) return;
     ST.filter = t.getAttribute('data-f');
     updateFilters(); renderList();
+  });
+
+  // v9 — 상단 반(선생님)·학부 필터 (기기에 기억)
+  el('teacherFilters').addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('[data-tf]') : null;
+    if (!t) return;
+    ST.teacher = MT.parseTeacherPref(t.getAttribute('data-tf'));
+    rosterPrefsSave();
+    ST.selected = {}; ST.bulkIds = {};
+    updateFilters(); renderList(); updateBulkBar();
+  });
+  el('schoolFilters').addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('[data-sf]') : null;
+    if (!t) return;
+    ST.school = MT.parseSchoolPref(t.getAttribute('data-sf'));
+    rosterPrefsSave();
+    ST.selected = {}; ST.bulkIds = {};
+    updateFilters(); renderList(); updateBulkBar();
   });
 
   // v6 — 정렬 선택(🎓 학년순 / 가나다순) · 오름·내림 전환 (기기에 기억)
@@ -894,7 +1093,29 @@ function bindEvents() {
     }
   });
 
-  // v7 — ➕ 학생 불러오기 모달: 체크·단가 칩·전체 선택·추가
+  // v9 — 👥 명단 관리 모달: 탭 · 검색 · 제외 · 다시 넣기 · 직접 추가
+  el('rosterQ').addEventListener('input', function () { ST.roster.q = el('rosterQ').value; renderRosterList(); });
+  el('rosterModal').addEventListener('click', function (ev) {
+    if (ev.target === el('rosterModal')) { hideModal('rosterModal'); return; }
+    var cl = ev.target.closest ? ev.target.closest('[data-close]') : null;
+    if (cl) { hideModal('rosterModal'); return; }
+    var tab = ev.target.closest ? ev.target.closest('[data-rtab]') : null;
+    if (tab) { setRosterTab(tab.getAttribute('data-rtab')); return; }
+    var fee = ev.target.closest ? ev.target.closest('[data-addfee]') : null;
+    if (fee) { ST.addFee = Number(fee.getAttribute('data-addfee')) || MT.IMPORT_FEE_DEFAULT; renderAddFeeChips(); return; }
+    if (ev.target.closest && ev.target.closest('#addDirect')) { addDirectStudent(); return; }
+    var act = ev.target.closest ? ev.target.closest('[data-ract]') : null;
+    if (act) {
+      var a = act.getAttribute('data-ract'), nm = act.getAttribute('data-name');
+      if (a === 'remove') removeStudent(nm);
+      else if (a === 'restore') restoreStudent(nm);
+    }
+  });
+  el('rosterModal').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && (ev.target === el('addName') || ev.target === el('addPhone'))) { ev.preventDefault(); addDirectStudent(); }
+  });
+
+  // v7 — 진도관리앱에서 불러오기: 체크·단가 칩·전체 선택·추가
   el('impAll').addEventListener('click', impToggleAll);
   el('impAdd').addEventListener('click', addImportedStudents);
   el('impList').addEventListener('click', function (ev) {
@@ -1056,7 +1277,7 @@ function bindEvents() {
   });
 
   // 모달 공통: 닫기 버튼 · 바깥 클릭 · Esc
-  ['tplModal', 'setModal', 'impModal'].forEach(function (id) {
+  ['tplModal', 'setModal'].forEach(function (id) {
     el(id).addEventListener('click', function (ev) {
       if (ev.target === el(id)) { hideModal(id); return; }
       var c = ev.target.closest ? ev.target.closest('[data-close]') : null;
@@ -1067,7 +1288,7 @@ function bindEvents() {
     if (ev.key === 'Escape') {
       if (!el('tplModal').classList.contains('hidden')) hideModal('tplModal');
       if (!el('setModal').classList.contains('hidden')) hideModal('setModal');
-      if (!el('impModal').classList.contains('hidden')) hideModal('impModal');
+      if (!el('rosterModal').classList.contains('hidden')) hideModal('rosterModal');
     }
   });
 
@@ -1130,6 +1351,7 @@ function applyVersion() {
 function boot() {
   applyVersion();
   sortPrefsLoad();
+  rosterPrefsLoad();
   bindEvents();
   updateSortBar();
   ST.token = tokGet();

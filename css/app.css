@@ -320,8 +320,7 @@ body.modalopen { overflow: hidden; }
 .tplacts { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .tplmeta { margin-right: auto; font-size: 12px; color: var(--muted); }
 
-/* ───────── v7 · 진도관리앱 학생 불러오기 모달 ───────── */
-.implist { display: flex; flex-direction: column; gap: 8px; min-height: 60px; }
+/* ───────── v7 · 진도관리앱 학생 불러오기 모달 ───────── */.implist { display: flex; flex-direction: column; gap: 8px; min-height: 60px; }
 .imploading, .noimp {
   margin: 0; padding: 22px 12px; text-align: center; font-size: 13.5px; color: var(--muted);
   border: 1px dashed var(--line); border-radius: 12px; background: #fafcfc;
@@ -340,6 +339,61 @@ body.modalopen { overflow: hidden; }
 .impchip { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
 .impfoot { align-items: center; justify-content: flex-end; }
 .impinfo { margin-right: auto; font-size: 12.5px; font-weight: 700; color: var(--teal-dark); font-variant-numeric: tabular-nums; }
+
+/* v9 — 이름 옆 선생님(반) 배지 */
+.teacherbadge {
+  display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 6px;
+  font-size: 11.5px; font-weight: 800; letter-spacing: -.1px; white-space: nowrap;
+  background: #e8ecfb; color: #3a4a8f; border: 1px solid #cfd7f3;
+}
+.teacherbadge.min { background: #fbeaf1; color: #8a3a62; border-color: #f0cddd; }
+.teacherbadge.none { background: #edf1f0; color: #6b7c7a; border-color: #dbe4e1; font-weight: 700; }
+
+/* ───────── v9 · 반(선생님)·학부 필터 · 👥 명단 관리 모달 ───────── */
+.rfrow { gap: 8px 18px; }
+.rfilters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rfilters .slab { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 2px; white-space: nowrap; }
+.rchip { min-height: 32px; padding: 0 11px; font-size: 12.5px; }
+.rchip.on { background: var(--teal); border-color: var(--teal); color: #fff; }
+.rchip.on:hover { background: var(--teal-dark); }
+.rchip.on b { opacity: .85; }
+.rtabs { display: flex; gap: 6px; margin: 4px 0 12px; border-bottom: 1px solid var(--line); }
+.rtab {
+  border: 0; background: transparent; padding: 9px 12px; font-size: 13.5px; font-weight: 700;
+  color: var(--muted); cursor: pointer; border-bottom: 2.5px solid transparent; margin-bottom: -1px;
+  border-radius: 8px 8px 0 0; touch-action: manipulation;
+}
+.rtab:hover { background: #f2f6f5; }
+.rtab.on { color: var(--teal-dark); border-bottom-color: var(--teal); }
+.rpanel { display: flex; flex-direction: column; gap: 10px; }
+.rsearch { max-width: none; width: 100%; margin-left: 0; flex: 1 1 auto; }
+.rlist { display: flex; flex-direction: column; gap: 6px; }
+.rrow {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: #fbfdfc;
+}
+.rrow .rmain { flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rrow .rnm { font-size: 15px; font-weight: 800; letter-spacing: -.2px; }
+.rrow .rfee { font-size: 12.5px; font-weight: 700; color: var(--teal-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rrow .rphone { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.rrow .rphone.yes { color: var(--green); }
+.rrow .rphone.no { color: var(--muted); font-weight: 500; }
+.rrow .btn { flex: 0 0 auto; }
+.rsec { border: 1px solid var(--line); border-radius: 14px; padding: 12px 13px; background: #fbfdfc; }
+.rsec + .rsec { margin-top: 2px; }
+.rh3 { font-size: 14px; margin: 0 0 8px; color: var(--teal-dark); }
+.rhint { font-size: 12px; color: var(--muted); margin: 6px 0 8px; line-height: 1.5; }
+.raddrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.raddrow + .raddrow { margin-top: 7px; }
+.rinput {
+  flex: 1 1 130px; min-width: 0; height: 36px; border: 1px solid var(--line); border-radius: 9px;
+  padding: 0 10px; font-size: 14px; background: #fff;
+}
+.rinput:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+.rphonein { flex: 1.2 1 170px; }
+.rlab { font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.addchip { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.raddfee .chips { flex: 1 1 auto; }
 
 /* ───────── 토스트 ───────── */
 .toast {
@@ -363,7 +417,13 @@ body.modalopen { overflow: hidden; }
   .toolbar { padding: 11px 11px; border-radius: 14px; }
   .tbrow .spacer { display: none; }
   .tbrow #btnCsv { margin-left: auto; }
-  .tbrow #btnImport { flex: 1 1 auto; }
+  .tbrow #btnRoster { flex: 1 1 auto; }
+  .rfrow { gap: 8px; }
+  .rfilters { width: 100%; }
+  .rtab { flex: 1 1 auto; padding: 9px 8px; font-size: 13px; }
+  .rrow { padding: 7px 8px; gap: 6px; }
+  .rrow .rfee { font-size: 12px; }
+  .rsec { padding: 11px 10px; }
   .impchips { flex: 1 1 100%; justify-content: flex-start; padding-left: 34px; }
   .impfoot { flex-wrap: wrap; }
   .impinfo { flex: 1 1 100%; }

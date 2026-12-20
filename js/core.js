@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v8';
+  MT.APPVER = 'v9';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -109,6 +109,96 @@
   /** 금액 수정 패널의 교육비·바인더 프리셋 (원) */
   MT.FEE_PRESETS = [400000, 480000, 500000, 530000];
   MT.BINDER_PRESETS = [0, 5000];
+
+  /* ───── v9 · 선생님(반)·학부 필터 · 명단 관리 ───── */
+  /** 상단 필터 기억 키 (localStorage) */
+  MT.TEACHER_KEY = 'mjt_teacher_v1';
+  MT.SCHOOL_KEY = 'mjt_school_v1';
+  /** 선생님 반 필터 칩 — key '' 는 전체 */
+  MT.TEACHER_FILTERS = [{ key: '', label: '전체' }, { key: '정현', label: '정현 반' }, { key: '민지애', label: '민지애 반' }];
+  /** 학부 필터 칩 — key '' 는 전체 */
+  MT.SCHOOL_FILTERS = [{ key: '', label: '전체' }, { key: 'high', label: '🏫 고등부' }, { key: 'middle', label: '🎒 중등부' }];
+  MT.SCHOOL_LABELS = { high: '🏫 고등부', middle: '🎒 중등부' };
+  /** 명단 관리 모달의 ‘다시 넣기’ 기본 단가 — 추가와 같은 50만원 */
+  MT.RESTORE_FEE_DEFAULT = 500000;
+
+  /** 저장된 선생님 필터 값 정리: '' (전체) | '정현' | '민지애' */
+  MT.parseTeacherPref = function (raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    return (s === '정현' || s === '민지애') ? s : '';
+  };
+  /** 저장된 학부 필터 값 정리: '' (전체) | 'high' | 'middle' */
+  MT.parseSchoolPref = function (raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    return (s === 'high' || s === 'middle') ? s : '';
+  };
+  /** 학생의 선생님(반) 표기 정리 — ' 정현 ' → '정현' */
+  MT.teacherLabel = function (t) { return String(t == null ? '' : t).trim(); };
+  /** 학생이 선생님 필터·학부 필터에 맞는지 (두 필터를 함께 적용) */
+  MT.matchesRoster = function (s, teacher, school) {
+    s = s || {};
+    var t = MT.parseTeacherPref(teacher), sc = MT.parseSchoolPref(school);
+    if (t && MT.teacherLabel(s.teacher) !== t) return false;
+    if (sc && MT.gradeSchool(s.grade) !== sc) return false;
+    return true;
+  };
+  /** 선생님 필터·학부 필터를 함께 적용한 학생 목록 (순서 유지) */
+  MT.filterRoster = function (students, teacher, school) {
+    var t = MT.parseTeacherPref(teacher), sc = MT.parseSchoolPref(school);
+    if (!t && !sc) return (students || []).slice();
+    return (students || []).filter(function (s) { return MT.matchesRoster(s, t, sc); });
+  };
+  /** 선생님 필터 칩 건수 — 학부 필터가 걸려 있으면 그 안에서 센다 → { '': 전체, '정현': N, '민지애': N } */
+  MT.teacherCounts = function (students, school) {
+    var base = MT.filterRoster(students, '', school);
+    var out = { '': base.length, '정현': 0, '민지애': 0 };
+    base.forEach(function (s) {
+      var t = MT.teacherLabel(s && s.teacher);
+      if (t === '정현' || t === '민지애') out[t]++;
+    });
+    return out;
+  };
+  /** 학부 필터 칩 건수 — 선생님 필터가 걸려 있으면 그 안에서 센다 → { '': 전체, high: N, middle: N } */
+  MT.schoolCounts = function (students, teacher) {
+    var base = MT.filterRoster(students, teacher, '');
+    var out = { '': base.length, high: 0, middle: 0 };
+    base.forEach(function (s) {
+      var sc = MT.gradeSchool(s && s.grade);
+      if (sc === 'high' || sc === 'middle') out[sc]++;
+    });
+    return out;
+  };
+  /** 현재 필터 범위 설명: '정현 반 · 🏫 고등부' (둘 다 전체면 '') */
+  MT.rosterScopeLabel = function (teacher, school) {
+    var out = [];
+    var t = MT.parseTeacherPref(teacher), sc = MT.parseSchoolPref(school);
+    if (t) out.push(t + ' 반');
+    if (sc) out.push(MT.SCHOOL_LABELS[sc]);
+    return out.join(' · ');
+  };
+  /** 이 달 명단에서 빠진 ‘다시 넣기’ 후보: 연락처 탭에는 있지만 현재 월 명단(allStudents)에 없는 학생 */
+  MT.restoreCandidates = function (contacts, allStudents) {
+    var cur = {};
+    (allStudents || []).forEach(function (s) { if (s && s.name) cur[s.name] = true; });
+    var out = [], seen = {};
+    (contacts || []).forEach(function (c) {
+      if (!c || !c.name) return;
+      var n = String(c.name).trim();
+      if (!n || cur[n] || seen[n]) return;
+      seen[n] = true;
+      out.push({ name: n, phone: String(c.phone == null ? '' : c.phone).trim(), note: String(c.note == null ? '' : c.note).trim() });
+    });
+    return out;
+  };
+  /** 직접 추가 요청 items → [{ name, tuition, binder:0, phone? }] · 이름이 비면 null · 연락처 있으면 phone 포함 */
+  MT.directAddItem = function (name, fee, phone) {
+    var n = String(name == null ? '' : name).trim();
+    if (!n) return null;
+    var it = { name: n, tuition: MT.amountInt(fee), binder: 0 };
+    var p = String(phone == null ? '' : phone).trim();
+    if (p) it.phone = p;
+    return it;
+  };
 
   /* ───── v7 · 진도관리앱 학생 불러오기 · 휴원/퇴원 자동 숨김 ───── */
   /** 진도관리앱(학생DB) 상태가 휴원·퇴원이면 교육비 앱에서 자동으로 숨김 */
