@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=5">
+<link rel="stylesheet" href="css/app.css?v=6">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v5</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v6</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -33,7 +33,7 @@
         <div class="logo">₩</div>
         <div>
           <div class="title">엠앤제이 교육비 문자</div>
-          <div class="sub"><span class="ver" id="hdrVer">v5</span> · 원장님 전용 · <span id="hdrMonth">-</span></div>
+          <div class="sub"><span class="ver" id="hdrVer">v6</span> · 원장님 전용 · <span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
         </div>
       </div>
       <div class="topbtns">
@@ -56,6 +56,14 @@
       <div class="tbrow tbrow2">
         <div id="filters" class="chips filters" role="group" aria-label="상태 필터"></div>
         <input id="q" class="search" type="search" placeholder="이름·초성 검색 (예: ㅇㅁㄱ)" aria-label="학생 검색">
+      </div>
+      <div class="tbrow tbrow3">
+        <div id="sortbar" class="sortbar" role="group" aria-label="명단 정렬">
+          <span class="slab">정렬</span>
+          <button id="sortGrade" class="chip schip" type="button" data-sort="grade" aria-pressed="true">🎓 학년순 (기본)</button>
+          <button id="sortName" class="chip schip" type="button" data-sort="name" aria-pressed="false">가나다순</button>
+          <button id="sortDir" class="chip dchip" type="button" data-dir="asc" title="오름·내림차순 전환">↑ 오름</button>
+        </div>
       </div>
       <div id="summary" class="summary"></div>
       <div id="bulkbar" class="bulkbar hidden">
@@ -112,7 +120,7 @@
 
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="js/core.js?v=5"></script>
-<script src="js/app.js?v=5"></script>
+<script src="js/core.js?v=6"></script>
+<script src="js/app.js?v=6"></script>
 </body>
 </html>

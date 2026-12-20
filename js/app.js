@@ -7,7 +7,9 @@ var MKEY = 'mjt_month_v1';   // 마지막으로 보던 월
 
 var ST = {
   token: '', month: '', months: [], students: [], contacts: [], templates: [], settings: {}, logs: [], logMap: {},
-  filter: '전체', q: '', selected: {}, bulkIds: {}, editingTplNew: false, busy: false, seq: {}, aseq: {}, editName: ''
+  filter: '전체', q: '', selected: {}, bulkIds: {}, editingTplNew: false, busy: false, seq: {}, aseq: {}, editName: '',
+  sort: 'grade', dir: 'asc',     // v6 — 명단 정렬 (학년순 중·고등 구분 / 가나다순 · 오름·내림)
+  loadSeq: 0, writeSeq: 0        // v6 — 늦게 도착한 응답·동기화가 최신 화면/수정을 덮지 않게 하는 세대 번호
 };
 var memoTimers = {};
 
@@ -16,6 +18,36 @@ function el(id) { return document.getElementById(id); }
 /* ───────────────────────── 서버 통신 ───────────────────────── */
 function tokGet() { try { return localStorage.getItem(TKEY) || ST.token || ''; } catch (e) { return ST.token || ''; } }
 function savedMonth() { try { return localStorage.getItem(MKEY) || ''; } catch (e) { return ''; } }
+
+/* ───────── v6 · 월별 마지막 응답 캐시 (Stale-While-Revalidate) ───────── */
+/** localStorage 'mjt_cache_v1_{월}' 에서 마지막 apiLoad 응답을 읽습니다 (없거나 망가지면 null) */
+function cacheGet(month) {
+  if (!month) return null;
+  try {
+    var raw = localStorage.getItem(MT.cacheKey(month));
+    if (!raw) return null;
+    var o = JSON.parse(raw);
+    if (!o || typeof o !== 'object' || !o.month || Object.prototype.toString.call(o.students) !== '[object Array]') return null;
+    return o;
+  } catch (e) { return null; }
+}
+function cacheSet(r) {
+  if (!r || !r.month) return;
+  try { localStorage.setItem(MT.cacheKey(r.month), JSON.stringify(r)); } catch (e) {}
+}
+/** 지금 화면 상태를 apiLoad 응답과 같은 모양으로 캐시에 저장 (로컬 수정 직후에도 캐시가 최신으로 남게) */
+function cacheNow() {
+  if (!ST.month) return;
+  var logs = [];
+  for (var k in ST.logMap) {
+    var l = ST.logMap[k];
+    if (!l) continue;
+    logs.push({ month: l.month || ST.month, student: l.student || k, noticeIds: MT.parseIds(l.noticeIds), memo: l.memo || '', status: l.status || '미발송', sentAt: l.sentAt || '' });
+  }
+  cacheSet({ ok: true, version: (el('hdrVer') ? el('hdrVer').textContent : ''), month: ST.month, months: ST.months, students: ST.students, contacts: ST.contacts, templates: ST.templates, settings: ST.settings, logs: logs });
+}
+/** 로컬 수정 발생 표시 — 수정 전에 보낸 apiLoad 응답이 화면을 덮어쓸지 판단하는 데 씁니다 */
+function bumpWrite() { ST.writeSeq = (ST.writeSeq || 0) + 1; }
 
 function netPost(body, cb) {
   try {
@@ -60,7 +92,9 @@ function showLock(msg) {
 }
 function lockNow(msg) {
   ST.token = '';
+  ST.loadSeq = (ST.loadSeq || 0) + 1;   // 진행 중이던 apiLoad 응답이 잠금 화면 뒤로 들어오지 않게
   try { localStorage.removeItem(TKEY); } catch (e) {}
+  setSync('');
   showLock(msg || '');
 }
 function lockSubmit(ev) {
@@ -86,15 +120,55 @@ function lockSubmit(ev) {
 /* ───────────────────────── 데이터 불러오기 ───────────────────────── */
 function showLoading(on) { el('loading').classList.toggle('hidden', !on); }
 
+/** 헤더 부제 옆의 작은 동기화 표시: '동기화 중…' → '동기화 HH:MM' (실패 시 '동기화 실패') */
+function setSync(state, serverTime) {
+  var n = el('syncNote');
+  if (!n) return;
+  n.textContent = MT.syncLabel(state, serverTime);
+  n.className = 'syncnote' + (state ? ' ' + state : '');
+  n.setAttribute('data-state', state || '');
+}
+
+/** 월 전환 — 그 달 캐시가 있으면 서버 응답을 기다리지 않고 즉시 그리고 뒤에서 최신화합니다 */
 function loadMonth(month) {
-  if (ST.busy) return;
-  ST.busy = true; showLoading(true);
+  var name = month || '';
+  var cached = cacheGet(name);
+  if (cached) {
+    applyData(cached);
+    fetchMonth(cached.month, true);
+  } else {
+    fetchMonth(name, false);
+  }
+}
+
+/** apiLoad — hadCache=true 면 화면을 이미 캐시로 그린 상태이므로 전체 로딩 없이 뒤에서 조용히 동기화 */
+function fetchMonth(month, hadCache) {
+  var seq = (ST.loadSeq || 0) + 1;
+  ST.loadSeq = seq;
+  var wseq = ST.writeSeq || 0;
+  ST.busy = true;
+  showLoading(!hadCache);
+  setSync('syncing');
   call('apiLoad', [{ month: month || '' }], function (r) {
-    ST.busy = false; showLoading(false);
+    if (seq !== ST.loadSeq) return;
+    ST.busy = false;
+    showLoading(false);
+    // 동기화를 시작한 뒤에 사용자가 금액·메모 등을 고쳤다면 그 수정을 늦게 온 응답으로 덮지 않습니다
+    if (hadCache && (ST.writeSeq || 0) !== wseq) { setSync('done', r.serverTime); return; }
     applyData(r);
+    setSync('done', r.serverTime);
   }, function (r) {
-    ST.busy = false; showLoading(false);
-    toast((r && r.message) || '데이터를 불러오지 못했습니다.', true);
+    if (seq !== ST.loadSeq) return;
+    ST.busy = false;
+    showLoading(false);
+    if (hadCache) {
+      // 저장된 화면은 그대로 두고 토큰도 유지 — 다음에 다시 동기화하면 됩니다
+      setSync('error');
+      toast((r && r.message) || '동기화하지 못했습니다. 저장된 화면을 그대로 보여 드리고 있어요.', true);
+    } else {
+      setSync('');
+      toast((r && r.message) || '데이터를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.', true);
+    }
   });
 }
 
@@ -109,6 +183,7 @@ function applyData(r) {
   ST.logMap = MT.logMap(ST.logs);
   ST.selected = {}; ST.bulkIds = {}; ST.seq = {}; ST.aseq = {}; ST.editName = '';
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
+  cacheSet(r);
   el('monthSel').innerHTML = ST.months.map(function (m) {
     return '<option value="' + MT.esc(m) + '">' + MT.esc(m) + (m === ST.month ? ' (보는 중)' : '') + '</option>';
   }).join('');
@@ -197,10 +272,10 @@ function cardHtml(s) {
   var memo = log ? (log.memo || '') : '';
   var msg = MT.messageFor(s, ctx());
 
-  return '<article class="card' + (sent ? ' sent' : '') + '" data-name="' + MT.esc(name) + '">' +
+  return '<article class="card' + (sent ? ' sent' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
     '<div class="chead">' +
       '<label class="cbx" title="여러 명 선택(일괄 공지)"><input type="checkbox" data-act="sel" data-name="' + MT.esc(name) + '"' + (ST.selected[name] ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 선택"></label>' +
-      '<div class="who"><span class="nm">' + MT.esc(name) + '</span></div>' +
+      '<div class="who"><span class="nm">' + MT.esc(name) + '</span>' + gradeBadgeHtml(s) + '</div>' +
       '<div class="badges">' + badgesHtml(s, name) + '</div>' +
     '</div>' +
     '<div class="feeswrap">' +
@@ -233,9 +308,47 @@ function cardHtml(s) {
 
 function renderList() {
   var shown = MT.filterStudents(ST.students, ST.logMap, ST.filter, ST.q);
-  el('list').innerHTML = shown.map(cardHtml).join('');
-  el('empty').classList.toggle('hidden', shown.length > 0);
+  var groups = MT.groupStudents(shown, { sort: ST.sort, dir: ST.dir });
+  var html = '', total = 0;
+  groups.forEach(function (g) {
+    if (g.key) html += '<div class="sec" data-sec="' + g.key + '"><span class="sectitle">' + MT.esc(g.title) + ' · ' + g.count + '명</span></div>';
+    html += g.students.map(cardHtml).join('');
+    total += g.count;
+  });
+  el('list').innerHTML = html;
+  el('empty').classList.toggle('hidden', total > 0);
   updateSummary();
+}
+
+/* ───────────────────────── v6 · 명단 정렬 (학년순 중·고등 구분 / 가나다순) ───────────────────────── */
+function sortPrefsLoad() {
+  var raw = null;
+  try { raw = localStorage.getItem(MT.SORT_KEY); } catch (e) {}
+  var p = MT.parseSortPrefs(raw);
+  ST.sort = p.sort; ST.dir = p.dir;
+}
+function sortPrefsSave() {
+  try { localStorage.setItem(MT.SORT_KEY, JSON.stringify({ sort: ST.sort, dir: ST.dir })); } catch (e) {}
+}
+function updateSortBar() {
+  var g = el('sortGrade'), n = el('sortName'), d = el('sortDir');
+  if (!g || !n || !d) return;
+  var grade = ST.sort !== 'name';
+  g.classList.toggle('on', grade); g.setAttribute('aria-pressed', grade ? 'true' : 'false');
+  n.classList.toggle('on', !grade); n.setAttribute('aria-pressed', !grade ? 'true' : 'false');
+  var des = ST.dir === 'desc';
+  d.textContent = des ? '↓ 내림' : '↑ 오름';
+  d.setAttribute('data-dir', des ? 'desc' : 'asc');
+  d.setAttribute('aria-pressed', des ? 'true' : 'false');
+  d.title = grade
+    ? (des ? '학년 내림차순 (고3→고1 · 중3→중1) — 누르면 오름차순' : '학년 오름차순 (고1→고3 · 중1→중3) — 누르면 내림차순')
+    : (des ? '이름 ㅎ→ㄱ — 누르면 ㄱ→ㅎ' : '이름 ㄱ→ㅎ — 누르면 ㅎ→ㄱ');
+}
+function gradeBadgeHtml(s) {
+  var g = MT.gradeLabel(s && s.grade);
+  if (!g) return '';
+  var sc = MT.gradeSchool(g);
+  return '<span class="gradebadge' + (sc === 'high' ? ' high' : (sc === 'middle' ? ' mid' : '')) + '" data-grade="' + MT.esc(g) + '">' + MT.esc(g) + '</span>';
 }
 
 function cardEl(name) {
@@ -353,17 +466,20 @@ function saveAmounts(name, next) {
   ST.editName = '';
   ST.aseq[name] = (ST.aseq[name] || 0) + 1;
   var mySeq = ST.aseq[name];
-  paintCard(name); updateFilters(); updateSummary();
+  bumpWrite();
+  paintCard(name); updateFilters(); updateSummary(); cacheNow();
   call('apiSaveAmounts', [{ month: ST.month, student: name, tuition: fee, unpaid: unpaid, binder: binder }], function (r) {
     if (ST.aseq[name] !== mySeq) return;
     var sv = r.student;
     s.fee = sv.fee; s.unpaid = sv.unpaid; s.binder = sv.binder; s.total = sv.total;
-    paintCard(name); updateFilters(); updateSummary();
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); cacheNow();
     toast(name + ' 학생 금액을 저장했습니다.');
   }, function (r) {
     if (ST.aseq[name] !== mySeq) return;
     s.fee = prev.fee; s.unpaid = prev.unpaid; s.binder = prev.binder; s.total = prev.total;
-    paintCard(name); updateFilters(); updateSummary();
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); cacheNow();
     toast((r && r.message) || '금액을 저장하지 못했습니다.', true);
   });
 }
@@ -405,7 +521,8 @@ function bulkApply(mode) {
   call('apiBulkSetNotice', [{ month: ST.month, students: names, noticeIds: ids, mode: mode }], function (r) {
     (r.logs || []).forEach(function (l) { ST.logMap[l.student] = l; });
     ST.selected = {}; ST.bulkIds = {};
-    renderList(); updateFilters(); updateBulkBar();
+    bumpWrite();
+    renderList(); updateFilters(); updateBulkBar(); cacheNow();
     toast(r.count + '명에게 공지를 ' + (mode === 'set' ? '설정했습니다.' : '추가했습니다.'));
   }, function (r) { toast((r && r.message) || '일괄 적용에 실패했습니다.', true); });
 }
@@ -431,17 +548,20 @@ function saveLog(name, patch, done) {
   ST.logMap[name] = log;
   ST.seq[name] = (ST.seq[name] || 0) + 1;
   var mySeq = ST.seq[name];
-  paintCard(name); updateFilters(); updateSummary();
+  bumpWrite();
+  paintCard(name); updateFilters(); updateSummary(); cacheNow();
   call('apiSetSendLog', [{ month: ST.month, student: name, noticeIds: log.noticeIds, memo: log.memo, status: log.status }], function (r) {
     if (ST.seq[name] !== mySeq) return;
     var sv = r.log;
     ST.logMap[name] = { month: sv.month, student: sv.student, noticeIds: sv.noticeIds, memo: sv.memo, status: sv.status, sentAt: sv.sentAt };
-    paintCard(name); updateFilters();
+    bumpWrite();
+    paintCard(name); updateFilters(); cacheNow();
     if (done) done(r);
   }, function (r) {
     if (ST.seq[name] !== mySeq) return;
     if (prev) ST.logMap[name] = prev; else delete ST.logMap[name];
-    paintCard(name); updateFilters();
+    bumpWrite();
+    paintCard(name); updateFilters(); cacheNow();
     toast((r && r.message) || '저장하지 못했습니다.', true);
   });
 }
@@ -469,7 +589,8 @@ function savePhone(name) {
     var found = false;
     for (var i = 0; i < ST.contacts.length; i++) if (ST.contacts[i].name === name) { ST.contacts[i].phone = r.contact.phone; found = true; break; }
     if (!found) ST.contacts.push({ name: name, phone: r.contact.phone, note: '' });
-    paintCard(name);
+    bumpWrite();
+    paintCard(name); cacheNow();
     toast(r.contact.phone ? '연락처를 저장했습니다.' : '연락처를 비웠습니다.');
   }, function (r) { toast((r && r.message) || '연락처를 저장하지 못했습니다.', true); });
 }
@@ -563,7 +684,8 @@ function tplAction(act, id, card) {
     if (!confirm('‘' + (name || '이') + '’ 공지를 삭제할까요?\n이미 보낸 발송기록은 그대로 남습니다.')) return;
     call('apiDeleteTemplate', [id], function (r) {
       ST.templates = r.templates || [];
-      renderTplList(); renderList(); updateBulkBar();
+      bumpWrite();
+      renderTplList(); renderList(); updateBulkBar(); cacheNow();
       toast('공지를 삭제했습니다.');
     }, function (r) { toast((r && r.message) || '공지를 삭제하지 못했습니다.', true); });
     return;
@@ -577,7 +699,8 @@ function tplAction(act, id, card) {
     call('apiSaveTemplate', [{ id: id || '', name: nm, content: ct, isDefault: df }], function (r) {
       ST.templates = r.templates || [];
       ST.editingTplNew = false;
-      renderTplList(); renderList(); updateBulkBar();
+      bumpWrite();
+      renderTplList(); renderList(); updateBulkBar(); cacheNow();
       toast('공지를 저장했습니다.');
     }, function (r) { toast((r && r.message) || '공지를 저장하지 못했습니다.', true); });
   }
@@ -603,7 +726,8 @@ function saveSettings() {
   };
   call('apiSaveSettings', [payload], function (r) {
     ST.settings = r.settings || payload;
-    renderList();
+    bumpWrite();
+    renderList(); cacheNow();
     hideModal('setModal');
     toast('설정을 저장했습니다. 모든 학생 문구에 바로 반영됩니다.');
   }, function (r) { toast((r && r.message) || '설정을 저장하지 못했습니다.', true); });
@@ -648,6 +772,21 @@ function bindEvents() {
     if (!t) return;
     ST.filter = t.getAttribute('data-f');
     updateFilters(); renderList();
+  });
+
+  // v6 — 정렬 선택(🎓 학년순 / 가나다순) · 오름·내림 전환 (기기에 기억)
+  el('sortbar').addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('button') : null;
+    if (!t) return;
+    var s = t.getAttribute('data-sort');
+    if (s === 'grade' || s === 'name') {
+      if (ST.sort !== s) { ST.sort = s; sortPrefsSave(); updateSortBar(); renderList(); }
+      return;
+    }
+    if (t.id === 'sortDir') {
+      ST.dir = (ST.dir === 'desc') ? 'asc' : 'desc';
+      sortPrefsSave(); updateSortBar(); renderList();
+    }
   });
 
   var qTimer = null;
@@ -825,23 +964,26 @@ function applyVersion() {
 }
 function boot() {
   applyVersion();
+  sortPrefsLoad();
   bindEvents();
+  updateSortBar();
   ST.token = tokGet();
   ST.month = savedMonth();
   if (ST.token) {
     // 저장된 토큰이 있으면 서버 응답을 기다리지 않고 잠금 화면을 바로 숨깁니다 (앱을 열 때마다 PIN 화면이 먼저 뜨지 않게)
     el('lock').classList.add('hidden');
     el('app').classList.remove('hidden');
-    showLoading(true);
-    call('apiLoad', [{ month: ST.month }], function (r) {
+    var cached = cacheGet(ST.month);
+    if (cached) {
+      // Stale-While-Revalidate — 마지막 캐시로 즉시 목록을 그린 뒤(오버레이 없음), 뒤에서 조용히 최신 데이터로 바꿉니다
+      applyData(cached);
       showLoading(false);
-      applyData(r);
-    }, function (r) {
-      // unauthorized 는 call() 안에서 lockNow() 로 이미 처리됩니다.
-      // 그 외 일시적 오류에서는 잠금 화면으로 쫓아내지 않고 저장된 토큰을 유지한 채 안내만 띄웁니다.
-      showLoading(false);
-      toast((r && r.message) || '데이터를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.', true);
-    });
+      setSync('syncing');
+      fetchMonth(cached.month, true);
+    } else {
+      showLoading(true);
+      fetchMonth(ST.month, false);
+    }
   } else {
     showLock('');
   }

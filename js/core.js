@@ -4,9 +4,107 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v5';
+  MT.APPVER = 'v6';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
+
+  /* ───── v6 · 즉시 로딩 캐시 (Stale-While-Revalidate) · 동기화 표시 ───── */
+  /** 월별 마지막 apiLoad 응답을 localStorage 에 저장하는 키 접두사 — 키 = mjt_cache_v1_{월} */
+  MT.CACHE_PREFIX = 'mjt_cache_v1_';
+  MT.cacheKey = function (month) { return MT.CACHE_PREFIX + String(month == null ? '' : month); };
+
+  /** 서버 시각 'yyyy-MM-dd HH:mm' → 'HH:MM' (없으면 '') */
+  MT.hm = function (serverTime) {
+    var m = String(serverTime == null ? '' : serverTime).match(/(\d{1,2}):(\d{2})\s*$/);
+    if (!m) return '';
+    return (m[1].length < 2 ? '0' : '') + m[1] + ':' + m[2];
+  };
+
+  /** 헤더의 작은 동기화 표시 글자: 'syncing' → '동기화 중…' · 'done' → '동기화 HH:MM' · 'error' → '동기화 실패' */
+  MT.syncLabel = function (state, serverTime) {
+    if (state === 'syncing') return '동기화 중…';
+    if (state === 'done') { var t = MT.hm(serverTime); return t ? ('동기화 ' + t) : '동기화됨'; }
+    if (state === 'error') return '동기화 실패';
+    return '';
+  };
+
+  /* ───── v6 · 명단 정렬 (학년순 중·고등 구분 / 가나다순) ───── */
+  MT.SORT_KEY = 'mjt_sort_v1';
+  MT.SORT_TITLES = { high: '🏫 고등부', middle: '🎒 중등부', other: '📌 기타' };
+
+  /** 저장된 정렬 설정 JSON → { sort: 'grade' | 'name', dir: 'asc' | 'desc' } (기본: 학년순 · 오름) */
+  MT.parseSortPrefs = function (raw) {
+    var o = null;
+    try { o = (typeof raw === 'string') ? JSON.parse(raw) : raw; } catch (e) { o = null; }
+    return {
+      sort: (o && o.sort === 'name') ? 'name' : 'grade',
+      dir: (o && o.dir === 'desc') ? 'desc' : 'asc'
+    };
+  };
+
+  /** 학년 표기 정리: '고1 ' · '고1학년' → '고1' */
+  MT.gradeLabel = function (g) {
+    return String(g == null ? '' : g).replace(/\s+/g, '').replace(/학년$/, '');
+  };
+
+  /** 학년 → 학교급 'high'(고1~3) | 'middle'(중1~3) | ''(미분류) */
+  MT.gradeSchool = function (g) {
+    var s = MT.gradeLabel(g);
+    var m = s.match(/(\d)/);
+    var n = m ? Number(m[1]) : 0;
+    if (n < 1 || n > 3) return '';
+    if (s.indexOf('고') >= 0) return 'high';
+    if (s.indexOf('중') >= 0) return 'middle';
+    return '';
+  };
+
+  /** 학년 정렬 키 — 중1=1 · 중2=2 · 중3=3 · 고1=4 · 고2=5 · 고3=6 · 미분류=99 */
+  MT.gradeSortKey = function (g) {
+    var sc = MT.gradeSchool(g);
+    if (!sc) return 99;
+    return Number(MT.gradeLabel(g).match(/(\d)/)[1]) + (sc === 'high' ? 3 : 0);
+  };
+
+  /**
+   * 학생 목록을 정렬·구분합니다 (v6).
+   *   opts = { sort: 'grade' | 'name', dir: 'asc' | 'desc' }
+   *   반환: [{ key: 'high' | 'middle' | 'other' | '', title: '🏫 고등부', count: N, students: [...] }]
+   *   · 학년순: 언제나 고등부 → 중등부 → 기타(학년 미분류) 순서의 섹션.
+   *       asc(기본) = 고1→고2→고3 · 중1→중2→중3 / desc = 고3→고2→고1 · 중3→중2→중1.
+   *       같은 학년 안은 언제나 이름 가나다순(ㄱ→ㅎ).
+   *   · 가나다순: 섹션 없이(key '') 한 목록 — asc = ㄱ→ㅎ / desc = ㅎ→ㄱ.
+   */
+  MT.groupStudents = function (students, opts) {
+    opts = opts || {};
+    var dir = opts.dir === 'desc' ? 'desc' : 'asc';
+    function cmpName(a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0); }
+    if (opts.sort !== 'grade') {
+      var arr = (students || []).slice().sort(function (a, b) {
+        var c = cmpName(a, b);
+        return dir === 'desc' ? -c : c;
+      });
+      return [{ key: '', title: '', count: arr.length, students: arr }];
+    }
+    var buckets = { high: [], middle: [], other: [] };
+    (students || []).forEach(function (s) {
+      var sc = MT.gradeSchool(s && s.grade);
+      if (sc === 'high' || sc === 'middle') buckets[sc].push(s); else buckets.other.push(s);
+    });
+    var out = [];
+    ['high', 'middle', 'other'].forEach(function (key) {
+      var list = buckets[key];
+      if (!list.length) return;
+      list.sort(function (a, b) {
+        if (key !== 'other') {
+          var ka = MT.gradeSortKey(a.grade), kb = MT.gradeSortKey(b.grade);
+          if (ka !== kb) return dir === 'desc' ? (kb - ka) : (ka - kb);
+        }
+        return cmpName(a, b);   // 같은 학년 안(그리고 기타)은 이름 가나다순
+      });
+      out.push({ key: key, title: MT.SORT_TITLES[key], count: list.length, students: list });
+    });
+    return out;
+  };
 
   /** 금액 수정 패널의 교육비·바인더 프리셋 (원) */
   MT.FEE_PRESETS = [400000, 480000, 500000, 530000];
