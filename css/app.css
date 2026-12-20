@@ -196,7 +196,7 @@ body.modalopen { overflow: hidden; }
 .aerow .achip { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
 .aerow .chips:empty { display: none; }
 .anum {
-  flex: 0 0 92px; width: 92px; height: 32px; border: 1px solid var(--line); border-radius: 8px;
+  flex: 0 0 92px; width: 92px; height: 32px; border: 1px solid var(--line); border-radius: 8px; margin-left: auto;
   padding: 0 8px; font-size: 13px; font-weight: 700; text-align: right; background: #fff; font-variant-numeric: tabular-nums;
 }
 .anum:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
