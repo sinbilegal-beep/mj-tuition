@@ -475,6 +475,7 @@ function openSetModal() {
   el('stAccount').value = ST.settings['입금계좌'] || '';
   el('stHolder').value = ST.settings['예금주'] || '';
   el('stDue').value = ST.settings['납부기한문구'] || '';
+  el('stGreeting').value = (ST.settings['마무리인사말'] != null) ? ST.settings['마무리인사말'] : MT.DEFAULT_GREETING;
   el('pinNew').value = ''; el('pinNew2').value = '';
   showModal('setModal');
 }
@@ -483,7 +484,8 @@ function saveSettings() {
     '학원명': el('stAcademy').value.trim() || MT.DEFAULT_ACADEMY,
     '입금계좌': el('stAccount').value.trim(),
     '예금주': el('stHolder').value.trim(),
-    '납부기한문구': el('stDue').value.trim()
+    '납부기한문구': el('stDue').value.trim(),
+    '마무리인사말': el('stGreeting').value.trim()
   };
   call('apiSaveSettings', [payload], function (r) {
     ST.settings = r.settings || payload;

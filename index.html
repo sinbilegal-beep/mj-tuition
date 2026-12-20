@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=3">
+<link rel="stylesheet" href="css/app.css?v=4">
 </head>
 <body>
 
@@ -97,6 +97,7 @@
       <label>입금계좌<input id="stAccount" type="text" maxlength="60" placeholder="예: 국민은행 123456-01-234567"></label>
       <label>예금주<input id="stHolder" type="text" maxlength="30" placeholder="예: 엠앤제이"></label>
       <label>납부기한 문구<input id="stDue" type="text" maxlength="60" placeholder="예: 12월 5일까지"></label>
+      <label class="full">마무리 인사말<textarea id="stGreeting" rows="2" maxlength="160" placeholder="항상 믿고 보내주셔서 감사합니다. 다음 달에도 아이의 성장을 위해 최선을 다하겠습니다."></textarea></label>
     </div>
     <div class="mfoot"><button id="setSave" class="btn primary" type="button">설정 저장</button></div>
     <hr class="hr">
@@ -111,7 +112,7 @@
 
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="js/core.js?v=3"></script>
-<script src="js/app.js?v=3"></script>
+<script src="js/core.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>

@@ -5,6 +5,9 @@
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
+  /** 마무리 인사말 기본값 — 설정에 값이 없을 때 문자 맨 마지막에 붙습니다 (빈 문자열로 저장하면 안 붙음) */
+  MT.DEFAULT_GREETING = '항상 믿고 보내주셔서 감사합니다. 다음 달에도 아이의 성장을 위해 최선을 다하겠습니다.';
+
   /** 숫자 → "500,000원" (음수는 -500,000원) */
   MT.fmtWon = function (n) {
     var v = Math.round(Number(n) || 0);
@@ -126,10 +129,11 @@
   };
 
   /**
-   * 최종 문자 문구 조립 (v3 — 원장님 실제 양식).
-   *   options = { settings:{학원명,입금계좌,예금주,납부기한문구}, month:'12월',
+   * 최종 문자 문구 조립 (v4 — 마무리 인사말 추가).
+   *   options = { settings:{학원명,입금계좌,예금주,납부기한문구,마무리인사말}, month:'12월',
    *               student:{name,fee,unpaid,binder,total}, templates:[선택한 공지 {name,content}], memo:'' }
-   *   순서: 인사 첫 줄 → 금액 영역(미납·바인더 0원도 3줄 모두) → 공지사항 → 입금계좌·납부기한(맨 마지막) → 메모
+   *   순서: 인사 첫 줄 → 금액 영역(미납·바인더 0원도 3줄 모두) → 공지사항 → 입금계좌·납부기한 → 학생별 메모 → 마무리 인사말(맨 마지막)
+   *   마무리인사말 키가 없으면(설정 미응답) MT.DEFAULT_GREETING, 빈 문자열이면 인사말 없음.
    */
   MT.buildMessage = function (o) {
     o = o || {};
@@ -165,6 +169,13 @@
     if (memo) {
       lines.push('');
       lines.push('※ ' + memo);
+    }
+    var greetRaw = st['마무리인사말'];
+    if (greetRaw === undefined || greetRaw === null) greetRaw = MT.DEFAULT_GREETING;
+    var greeting = String(greetRaw).trim();
+    if (greeting) {
+      lines.push('');
+      lines.push(greeting);
     }
     return lines.join('\n');
   };
