@@ -342,15 +342,15 @@ function sortPrefsSave() {
   try { localStorage.setItem(MT.SORT_KEY, JSON.stringify({ sort: ST.sort, dir: ST.dir })); } catch (e) {}
 }
 function updateSortBar() {
-  var g = el('sortGrade'), n = el('sortName'), d = el('sortDir');
-  if (!g || !n || !d) return;
+  var sel = el('sortSel'), d = el('sortDir');
   var grade = ST.sort !== 'name';
-  g.classList.toggle('on', grade); g.setAttribute('aria-pressed', grade ? 'true' : 'false');
-  n.classList.toggle('on', !grade); n.setAttribute('aria-pressed', !grade ? 'true' : 'false');
+  if (sel) sel.value = grade ? 'grade' : 'name';
+  if (!d) return;
   var des = ST.dir === 'desc';
-  d.textContent = des ? '↓ 내림' : '↑ 오름';
+  d.textContent = des ? '↓' : '↑';
   d.setAttribute('data-dir', des ? 'desc' : 'asc');
   d.setAttribute('aria-pressed', des ? 'true' : 'false');
+  d.setAttribute('aria-label', des ? '내림차순 — 누르면 오름차순' : '오름차순 — 누르면 내림차순');
   d.title = grade
     ? (des ? '학년 내림차순 (고3→고1 · 중3→중1) — 누르면 오름차순' : '학년 오름차순 (고1→고3 · 중1→중3) — 누르면 내림차순')
     : (des ? '이름 ㅎ→ㄱ — 누르면 ㄱ→ㅎ' : '이름 ㄱ→ㅎ — 누르면 ㅎ→ㄱ');
@@ -502,37 +502,43 @@ function saveAmounts(name, next) {
   });
 }
 
+/** v11 — 맨 아래 중복 요약 문구(‘12월 · 전체 39명…’)는 헤더·필터 칩으로 옮기고,
+ *  여기서는 꼭 필요한 경고(입금계좌 없음 · 휴원·퇴원 숨김)만 있을 때 작게 보여 줍니다. */
 function updateSummary() {
-  var c = MT.counts(rosterStudents(), ST.logMap);
-  var scope = MT.rosterScopeLabel(ST.teacher, ST.school);
-  var text = [ST.month].concat(scope ? [scope] : [], ['전체 ' + c.total + '명', '보냄 ' + c.sent, '미발송 ' + c.unsent, '미납 있음 ' + c.unpaid]).join(' · ');
-  var warn = !String(ST.settings['입금계좌'] || '').trim() ? ' <span class="warn">⚠️ 입금계좌가 비어 있어 문구에 계좌가 빠집니다 — ⚙️ 설정에서 입력하세요</span>' : '';
-  var hid = ST.hiddenCount > 0 ? ' <span class="hiddenhint" id="hiddenHint">· ⏸️ 휴원·퇴원 ' + ST.hiddenCount + '명 숨김</span>' : '';
-  el('summary').innerHTML = '<span>' + MT.esc(text) + '</span>' + hid + warn;
+  var warn = !String(ST.settings['입금계좌'] || '').trim() ? '<span class="warn">⚠️ 입금계좌가 비어 있어 문구에 계좌가 빠집니다 — ⚙️ 설정에서 입력하세요</span>' : '';
+  var hid = ST.hiddenCount > 0 ? '<span class="hiddenhint" id="hiddenHint">⏸️ 휴원·퇴원 ' + ST.hiddenCount + '명 숨김</span>' : '';
+  var html = [hid, warn].filter(function (x) { return !!x; }).join(' ');
+  el('summary').innerHTML = html;
+  el('summary').classList.toggle('hidden', !html);
 }
 
 function updateFilters() {
   updateRosterFilters();
   var c = MT.counts(rosterStudents(), ST.logMap, ST.contacts);
-  var items = [['전체', c.total], ['미발송', c.unsent], ['보냄', c.sent], ['미납 있음', c.unpaid], ['연락처 없음', c.noContact]];
-  el('filters').innerHTML = items.map(function (it) {
-    var on = ST.filter === it[0];
-    return '<button type="button" class="chip fchip' + (on ? ' on' : '') + '" data-f="' + MT.esc(it[0]) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(it[0]) + ' <b>' + it[1] + '</b></button>';
+  var countOf = { '전체': c.total, '미발송': c.unsent, '보냄': c.sent, '미납 있음': c.unpaid, '연락처 없음': c.noContact };
+  el('filters').innerHTML = MT.STATUS_FILTERS.map(function (f) {
+    var on = ST.filter === f;
+    return '<button type="button" class="chip fchip' + (on ? ' on' : '') + '" data-f="' + MT.esc(f) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + MT.esc(f) + '">' + MT.esc(MT.filterChipLabel(f)) + ' <b>' + countOf[f] + '</b></button>';
   }).join('');
 }
 
-/** v9 — 상단 반(선생님)·학부 필터 칩 (건수는 반대쪽 필터 안에서 셈) */
+/** v11 — 상단 반(선생님)·학부 필터를 드롭다운으로 (건수는 반대쪽 필터 안에서 셈) */
 function updateRosterFilters() {
   var tCounts = MT.teacherCounts(ST.students, ST.school);
   var sCounts = MT.schoolCounts(ST.students, ST.teacher);
-  el('teacherFilters').innerHTML = '<span class="slab">반</span>' + MT.TEACHER_FILTERS.map(function (f) {
-    var on = (ST.teacher || '') === f.key;
-    return '<button type="button" class="chip fchip rchip' + (on ? ' on' : '') + '" data-tf="' + MT.esc(f.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(f.label) + ' <b>' + (tCounts[f.key] || 0) + '</b></button>';
-  }).join('');
-  el('schoolFilters').innerHTML = '<span class="slab">학부</span>' + MT.SCHOOL_FILTERS.map(function (f) {
-    var on = (ST.school || '') === f.key;
-    return '<button type="button" class="chip fchip rchip' + (on ? ' on' : '') + '" data-sf="' + MT.esc(f.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(f.label) + ' <b>' + (sCounts[f.key] || 0) + '</b></button>';
-  }).join('');
+  var tSel = el('teacherSel'), sSel = el('schoolSel');
+  if (tSel) {
+    tSel.innerHTML = MT.TEACHER_FILTERS.map(function (f) {
+      return '<option value="' + MT.esc(f.key) + '">' + MT.esc(f.label) + ' (' + (tCounts[f.key] || 0) + ')</option>';
+    }).join('');
+    tSel.value = MT.parseTeacherPref(ST.teacher);
+  }
+  if (sSel) {
+    sSel.innerHTML = MT.SCHOOL_FILTERS.map(function (f) {
+      return '<option value="' + MT.esc(f.key) + '">' + MT.esc(f.label) + ' (' + (sCounts[f.key] || 0) + ')</option>';
+    }).join('');
+    sSel.value = MT.parseSchoolPref(ST.school);
+  }
 }
 function rosterPrefsLoad() {
   try {
@@ -709,12 +715,14 @@ function nextMonthInfo() {
   var to = MT.nextMonthName(ST.month);
   return { to: to, exists: ST.months.indexOf(to) >= 0 };
 }
+/** v11 — 다음 달 탭이 이미 있으면 버튼을 아예 숨기고, 없을 때만 ‘+ 다음 달’ 버튼을 보여 줍니다 */
 function syncNextMonthBtn() {
   var b = el('btnNextMonth');
   var info = nextMonthInfo();
-  if (!info) { b.disabled = true; return; }
-  if (info.exists) { b.disabled = true; b.textContent = '다음 달 탭(' + info.to + ') 있음'; b.title = ''; }
-  else { b.disabled = false; b.textContent = '+ ' + info.to + ' 탭 만들기'; b.title = '‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 만듭니다'; }
+  b.textContent = '+ 다음 달';
+  if (!info) { b.disabled = true; b.classList.add('hidden'); return; }
+  if (info.exists) { b.disabled = true; b.title = ''; b.classList.add('hidden'); }
+  else { b.disabled = false; b.title = '‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 만듭니다'; b.classList.remove('hidden'); }
 }
 function createNextMonth() {
   var info = nextMonthInfo();
@@ -833,6 +841,7 @@ function refreshRosterUi() {
   updateFilters(); renderList(); updateBulkBar(); cacheNow();
 }
 function openRosterModal() {
+  closeAdminMenu();
   ST.roster.q = '';
   el('rosterQ').value = '';
   showModal('rosterModal');
@@ -969,6 +978,7 @@ function addDirectStudent() {
 /* ───────────────────────── v10 · 📒 바인더 일괄 관리 모달 ───────────────────────── */
 /** 모달을 열 때 — 현재 월 학생 전체의 바인더 상태(5,000원 체크)로 선택값을 초기화 */
 function openBinderModal() {
+  closeAdminMenu();
   ST.binder.q = '';
   ST.binder.busy = false;
   ST.binder.sel = MT.binderSelInit(ST.students);
@@ -1071,6 +1081,16 @@ function saveBinders() {
   });
 }
 
+/* ───────────────────────── v11 · ⚙️ 관리 팝오버 메뉴 ───────────────────────── */
+/** 헤더의 ⚙️ 관리 버튼 하나로 명단·바인더·공지사항·설정·CSV·잠금을 여는 드롭다운 메뉴 */
+function setAdminMenu(open) {
+  var menu = el('adminMenu'), btn = el('btnMenu');
+  if (!menu || !btn) return;
+  menu.classList.toggle('hidden', !open);
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+function closeAdminMenu() { setAdminMenu(false); }
+
 /* ───────────────────────── 공지사항 관리 모달 ───────────────────────── */
 function showModal(id) { el(id).classList.remove('hidden'); document.body.classList.add('modalopen'); }
 function hideModal(id) { el(id).classList.add('hidden'); document.body.classList.remove('modalopen'); }
@@ -1096,6 +1116,7 @@ function renderTplList() {
   el('tplList').innerHTML = list.map(tplCardHtml).join('') || '<p class="nohint">등록된 공지사항이 없습니다. ‘+ 새 공지 추가’로 만드세요.</p>';
 }
 function openTplModal() {
+  closeAdminMenu();
   ST.editingTplNew = false;
   renderTplList();
   showModal('tplModal');
@@ -1131,6 +1152,7 @@ function tplAction(act, id, card) {
 
 /* ───────────────────────── 설정 모달 ───────────────────────── */
 function openSetModal() {
+  closeAdminMenu();
   el('stAcademy').value = ST.settings['학원명'] || MT.DEFAULT_ACADEMY;
   el('stAccount').value = ST.settings['입금계좌'] || '';
   el('stHolder').value = ST.settings['예금주'] || '';
@@ -1181,6 +1203,20 @@ function bindEvents() {
   el('lockForm').addEventListener('submit', lockSubmit);
   el('btnLock').addEventListener('click', function () { lockNow(''); });
 
+  // v11 — ⚙️ 관리 팝오버 메뉴: 버튼으로 열고 바깥 클릭·Esc·항목 선택 시 닫힘
+  el('btnMenu').addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    setAdminMenu(el('adminMenu').classList.contains('hidden'));
+  });
+  el('adminMenu').addEventListener('click', function (ev) {
+    if (ev.target.closest ? ev.target.closest('.mi') : null) closeAdminMenu();
+  });
+  document.addEventListener('click', function (ev) {
+    if (el('adminMenu').classList.contains('hidden')) return;
+    if (ev.target.closest && (ev.target.closest('#adminMenu') || ev.target.closest('#btnMenu'))) return;
+    closeAdminMenu();
+  });
+
   el('monthSel').addEventListener('change', function () {
     var m = el('monthSel').value;
     if (m && m !== ST.month) loadMonth(m);
@@ -1199,37 +1235,28 @@ function bindEvents() {
     updateFilters(); renderList();
   });
 
-  // v9 — 상단 반(선생님)·학부 필터 (기기에 기억)
-  el('teacherFilters').addEventListener('click', function (ev) {
-    var t = ev.target.closest ? ev.target.closest('[data-tf]') : null;
-    if (!t) return;
-    ST.teacher = MT.parseTeacherPref(t.getAttribute('data-tf'));
+  // v11 — 반(선생님)·학부 필터는 드롭다운 하나로 (기기에 기억)
+  el('teacherSel').addEventListener('change', function () {
+    ST.teacher = MT.parseTeacherPref(el('teacherSel').value);
     rosterPrefsSave();
     ST.selected = {}; ST.bulkIds = {};
     updateFilters(); renderList(); updateBulkBar();
   });
-  el('schoolFilters').addEventListener('click', function (ev) {
-    var t = ev.target.closest ? ev.target.closest('[data-sf]') : null;
-    if (!t) return;
-    ST.school = MT.parseSchoolPref(t.getAttribute('data-sf'));
+  el('schoolSel').addEventListener('change', function () {
+    ST.school = MT.parseSchoolPref(el('schoolSel').value);
     rosterPrefsSave();
     ST.selected = {}; ST.bulkIds = {};
     updateFilters(); renderList(); updateBulkBar();
   });
 
-  // v6 — 정렬 선택(🎓 학년순 / 가나다순) · 오름·내림 전환 (기기에 기억)
-  el('sortbar').addEventListener('click', function (ev) {
-    var t = ev.target.closest ? ev.target.closest('button') : null;
-    if (!t) return;
-    var s = t.getAttribute('data-sort');
-    if (s === 'grade' || s === 'name') {
-      if (ST.sort !== s) { ST.sort = s; sortPrefsSave(); updateSortBar(); renderList(); }
-      return;
-    }
-    if (t.id === 'sortDir') {
-      ST.dir = (ST.dir === 'desc') ? 'asc' : 'desc';
-      sortPrefsSave(); updateSortBar(); renderList();
-    }
+  // v6/v11 — 정렬 기준 드롭다운(🎓 학년순 / 가나다순) · ↑/↓ 전환 (기기에 기억)
+  el('sortSel').addEventListener('change', function () {
+    var s = el('sortSel').value;
+    if ((s === 'grade' || s === 'name') && ST.sort !== s) { ST.sort = s; sortPrefsSave(); updateSortBar(); renderList(); }
+  });
+  el('sortDir').addEventListener('click', function () {
+    ST.dir = (ST.dir === 'desc') ? 'asc' : 'desc';
+    sortPrefsSave(); updateSortBar(); renderList();
   });
 
   // v9 — 👥 명단 관리 모달: 탭 · 검색 · 제외 · 다시 넣기 · 직접 추가
@@ -1443,6 +1470,7 @@ function bindEvents() {
   });
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
+      if (el('adminMenu') && !el('adminMenu').classList.contains('hidden')) closeAdminMenu();
       if (!el('tplModal').classList.contains('hidden')) hideModal('tplModal');
       if (!el('setModal').classList.contains('hidden')) hideModal('setModal');
       if (!el('rosterModal').classList.contains('hidden')) hideModal('rosterModal');

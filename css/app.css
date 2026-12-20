@@ -74,56 +74,91 @@ body.modalopen { overflow: hidden; }
 .pin:focus { outline: none; border-color: var(--teal); background: #fff; }
 .lockmsg { min-height: 20px; color: var(--red); font-size: 13px; margin: 10px 0 0; }
 
-/* ───────── 상단 헤더 ───────── */
-.top { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 30; }
+/* ───────── 상단 헤더 (v11 — 한 줄: 이름 · 버전 배지 · 월·인원 + ⚙️ 관리 메뉴) ───────── */
+.top { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 40; }
 .topin {
-  max-width: 1560px; margin: 0 auto; padding: 10px 20px;
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  max-width: 1560px; margin: 0 auto; padding: 8px 20px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
 }
-.brand { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .brand .logo {
-  width: 40px; height: 40px; border-radius: 11px; background: #0f3a35; color: #e9c46a;
-  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 22px; flex: 0 0 auto;
+  width: 30px; height: 30px; border-radius: 9px; background: #0f3a35; color: #e9c46a;
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; flex: 0 0 auto;
 }
-.brand .title { font-size: 16.5px; font-weight: 800; letter-spacing: -.2px; }
-.brand .sub { font-size: 12px; color: var(--muted); }
-/* v6 — 헤더 부제 옆의 작은 동기화 표시 (동기화 중… → 동기화 HH:MM) */
-.syncnote { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.brand .title { font-size: 16px; font-weight: 800; letter-spacing: -.2px; white-space: nowrap; }
+.hmeta {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+/* v6 — 헤더의 작은 동기화 표시 (동기화 중… → 동기화 HH:MM) */
+.syncnote { display: inline-block; font-size: 11px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .syncnote:empty { display: none; }
 .syncnote.syncing { color: #98570a; }
 .syncnote.done { color: var(--green); }
 .syncnote.err { color: var(--red); }
-.topbtns { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
-
-/* ───────── 본문 · 도구 막대 ───────── */
-.wrap { max-width: 1560px; margin: 0 auto; padding: 16px 20px 44px; }
-.toolbar {
-  background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; margin-bottom: 14px;
-  display: flex; flex-direction: column; gap: 10px;
+.topbtns { margin-left: auto; display: flex; gap: 8px; flex-wrap: nowrap; position: relative; flex: 0 0 auto; }
+/* v11 — ⚙️ 관리 팝오버 메뉴 */
+.menubtn { height: 34px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+.menu {
+  position: absolute; right: 0; top: calc(100% + 6px); min-width: 204px;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 6px;
+  box-shadow: 0 14px 36px rgba(10, 35, 32, .2); display: flex; flex-direction: column; gap: 2px; z-index: 55;
 }
-.tbrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.mwrap { font-size: 13px; font-weight: 700; color: var(--muted); }
+.menu .mi {
+  display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent;
+  padding: 9px 10px; border-radius: 8px; font-size: 13.5px; font-weight: 600; text-align: left;
+  cursor: pointer; white-space: nowrap; touch-action: manipulation; transition: background .12s;
+}
+.menu .mi:hover { background: #f2f6f5; }
+.menu .mi.danger { color: var(--red); }
+.msep { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+
+/* ───────── 본문 · 도구 막대 (v11 — 딱 2줄: 선택 1줄 + 상태 칩 1줄) ───────── */
+.wrap { max-width: 1560px; margin: 0 auto; padding: 12px 20px 44px; }
+.toolbar {
+  background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.fbrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fbrow1 { flex-wrap: nowrap; }
+.fbrow2 { flex-wrap: nowrap; }
+.fcell-month { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
 .msel {
-  height: 38px; min-width: 112px; border: 1px solid var(--line); border-radius: 10px;
-  padding: 0 10px; font-size: 15px; font-weight: 700; background: #fff;
+  height: 36px; min-width: 104px; border: 1px solid var(--line); border-radius: 10px;
+  padding: 0 9px; font-size: 14px; font-weight: 700; background: #fff;
+}
+.msel:focus { outline: none; border-color: var(--teal); }
+.nextmo { height: 36px; font-size: 12px; padding: 0 9px; white-space: nowrap; }
+.selpill {
+  display: inline-flex; align-items: center; height: 36px; padding-left: 9px; flex: 0 0 auto;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff; min-width: 0;
+}
+.selpill:focus-within { border-color: var(--teal); }
+.selpill .sp-lab { font-size: 11.5px; font-weight: 700; color: var(--muted); white-space: nowrap; margin-right: 2px; }
+.selpill select {
+  height: 34px; border: 0; background: transparent; padding: 0 6px 0 2px; font-size: 13.5px; font-weight: 700;
+  outline: none; cursor: pointer; min-width: 0; max-width: 190px;
 }
 .spacer { flex: 1; }
 .search {
-  flex: 1 1 200px; min-width: 180px; max-width: 340px; margin-left: auto; height: 38px;
-  border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; font-size: 14px; background: #fff;
+  flex: 1 1 170px; min-width: 150px; max-width: 360px; margin-left: auto; height: 36px;
+  border: 1px solid var(--line); border-radius: 10px; padding: 0 11px; font-size: 13.5px; background: #fff;
 }
-.search:focus, .msel:focus { outline: none; border-color: var(--teal); }
-.summary { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; }
+.search:focus { outline: none; border-color: var(--teal); }
+.summary { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; }
 .summary .warn { color: #98570a; font-weight: 600; }
 /* v7 — 진도관리앱에서 휴원·퇴원으로 처리한 학생 자동 숨김 안내 */
 .summary .hiddenhint { color: var(--muted); }
-/* v6 — 명단 정렬 바 (🎓 학년순 / 가나다순 · ↑ 오름 / ↓ 내림) */
-.sortbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.sortbar .slab { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 2px; }
-.schip.on { background: var(--teal); border-color: var(--teal); color: #fff; }
-.schip.on:hover { background: var(--teal-dark); }
-.dchip { font-variant-numeric: tabular-nums; color: var(--teal-dark); border-color: #c9e4dd; }
+/* v6/v11 — 명단 정렬 (🎓 학년순 / 가나다순 드롭다운 + ↑/↓ 버튼) */
+.sortbar { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.dchip {
+  width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 10px;
+  font-size: 14px; font-variant-numeric: tabular-nums; color: var(--teal-dark); border-color: #c9e4dd;
+}
 .dchip[data-dir="desc"] { background: var(--teal-soft); border-color: var(--teal); }
+.filters { flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.filters::-webkit-scrollbar { display: none; }
+.fchip { min-height: 32px; padding: 0 11px; font-size: 12.5px; white-space: nowrap; flex: 0 0 auto; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip {
@@ -349,14 +384,7 @@ body.modalopen { overflow: hidden; }
 .teacherbadge.min { background: #fbeaf1; color: #8a3a62; border-color: #f0cddd; }
 .teacherbadge.none { background: #edf1f0; color: #6b7c7a; border-color: #dbe4e1; font-weight: 700; }
 
-/* ───────── v9 · 반(선생님)·학부 필터 · 👥 명단 관리 모달 ───────── */
-.rfrow { gap: 8px 18px; }
-.rfilters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.rfilters .slab { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 2px; white-space: nowrap; }
-.rchip { min-height: 32px; padding: 0 11px; font-size: 12.5px; }
-.rchip.on { background: var(--teal); border-color: var(--teal); color: #fff; }
-.rchip.on:hover { background: var(--teal-dark); }
-.rchip.on b { opacity: .85; }
+/* ───────── v9 · 👥 명단 관리 모달 ───────── */
 .rtabs { display: flex; gap: 6px; margin: 4px 0 12px; border-bottom: 1px solid var(--line); }
 .rtab {
   border: 0; background: transparent; padding: 9px 12px; font-size: 13.5px; font-weight: 700;
@@ -433,20 +461,33 @@ body.modalopen { overflow: hidden; }
   .list { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .topin { padding: 8px 12px; gap: 8px; }
-  .brand .title { font-size: 15px; }
-  .topbtns { width: 100%; margin-left: 0; gap: 6px; }
-  .topbtns .btn { height: 34px; padding: 0 10px; font-size: 12.5px; flex: 1 1 auto; }
-  .wrap { padding: 10px 10px 34px; }
-  .toolbar { padding: 11px 11px; border-radius: 14px; }
-  .tbrow .spacer { display: none; }
-  .tbrow #btnCsv { margin-left: auto; }
-  .tbrow #btnRoster { flex: 1 1 auto; }
-  .tbrow #btnBinder { flex: 1 1 auto; }
+  .topin { padding: 7px 10px; gap: 5px; }
+  .brand { gap: 4px; }
+  .brand .logo { display: none; }
+  .brand .title { font-size: 13px; letter-spacing: -.3px; }
+  .hmeta { gap: 4px; font-size: 11px; }
+  .syncnote { font-size: 9.5px; }
+  .menubtn { height: 32px; padding: 0 9px; font-size: 12px; }
+  .menu { min-width: 190px; }
+  .wrap { padding: 8px 8px 34px; }
+  .toolbar { padding: 9px 9px; border-radius: 13px; gap: 7px; margin-bottom: 10px; }
+  .fbrow1 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .fbrow1 > .fcell-month, .fbrow1 > .selpill, .fbrow1 > .sortbar { width: 100%; min-width: 0; }
+  .fbrow1 .fcell-month { gap: 4px; }
+  .fbrow1 .fcell-month .msel { width: auto; min-width: 0; flex: 1 1 auto; font-size: 13px; padding: 0 6px; }
+  .fbrow1 .fcell-month .nextmo { flex: 0 0 auto; padding: 0 6px; font-size: 11px; }
+  .fbrow1 .selpill { padding-left: 7px; }
+  .fbrow1 .selpill .sp-lab { font-size: 11px; }
+  .fbrow1 .selpill select { flex: 1 1 auto; width: 100%; max-width: none; font-size: 12.5px; padding: 0 4px 0 2px; }
+  .fbrow1 .sortbar { gap: 3px; }
+  .fbrow1 .sortbar .selpill { flex: 1 1 auto; min-width: 0; }
+  .fbrow1 .dchip { width: 34px; flex: 0 0 auto; }
+  .fbrow1 .search { grid-column: 1 / -1; max-width: none; width: 100%; margin-left: 0; flex: 1 1 100%; }
+  .filters { width: 100%; gap: 4px; }
+  .fchip { min-height: 30px; padding: 0 7px; font-size: 11.5px; }
+  .fchip b { margin-left: 1px; }
   .bfoot .btn { flex: 1 1 auto; }
   .brow { padding: 7px 8px; gap: 6px; }
-  .rfrow { gap: 8px; }
-  .rfilters { width: 100%; }
   .rtab { flex: 1 1 auto; padding: 9px 8px; font-size: 13px; }
   .rrow { padding: 7px 8px; gap: 6px; }
   .rrow .rfee { font-size: 12px; }
@@ -454,15 +495,7 @@ body.modalopen { overflow: hidden; }
   .impchips { flex: 1 1 100%; justify-content: flex-start; padding-left: 34px; }
   .impfoot { flex-wrap: wrap; }
   .impinfo { flex: 1 1 100%; }
-  .tbrow2 { align-items: stretch; }
-  .sortbar { gap: 5px; }
-  .sortbar .slab { font-size: 11.5px; }
-  .sortbar .chip { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
   .list .sec .sectitle { font-size: 14px; }
-  .search { max-width: none; width: 100%; margin-left: 0; flex: 1 1 100%; }
-  .filters { width: 100%; }
-  .fchip { flex: 1 1 auto; }
-  .filters .fchip[data-f="연락처 없음"] { flex: 0 1 auto; }
   .card { padding: 12px 12px 13px; border-radius: 14px; }
   .who .nm { font-size: 18px; }
   .badges { margin-left: 0; width: 100%; justify-content: flex-start; padding-left: 34px; }

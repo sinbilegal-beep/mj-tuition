@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v10';
+  MT.APPVER = 'v11';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -205,6 +205,8 @@
   MT.BINDER_AMOUNT = 5000;
   /** 상태 필터 칩 목록 (v10 — '연락처 없음' 추가) */
   MT.STATUS_FILTERS = ['전체', '미발송', '보냄', '미납 있음', '연락처 없음'];
+  /** v11 — 상태 필터 칩에 보이는 짧은 이름 ('미납 있음' → '미납') — 저장·필터 값은 그대로 '미납 있음' */
+  MT.filterChipLabel = function (name) { return name === '미납 있음' ? '미납' : String(name == null ? '' : name); };
 
   /** 연락처 탭 [{name, phone}] → { 이름: '01012345678' (숫자만) } 맵 (번호가 빈 학생은 빈 문자열) */
   MT.contactPhoneMap = function (contacts) {
