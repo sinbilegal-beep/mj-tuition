@@ -1085,10 +1085,40 @@ function bindEvents() {
   el('setSave').addEventListener('click', saveSettings);
   el('pinSave').addEventListener('click', savePin);
 
-  var reg = function () {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  // v8 — PWA 자동 업데이트: 등록 직후·앱을 다시 열 때(visibilitychange)마다 새 버전 확인 → 새 SW 가 제어하면 1회 새로고침
+  var startSW = function () { setupServiceWorkerUpdate(); };
+  if (document.readyState === 'complete') startSW(); else window.addEventListener('load', startSW);
+}
+
+/* ───────────────────────── v8 · PWA 자동 업데이트 ───────────────────────── */
+/** 서비스 워커를 updateViaCache:'none' 으로 등록하고, 등록 직후와 앱을 다시 열 때마다 reg.update() 로 새 버전을 확인합니다.
+ *  새 서비스 워커가 제어권을 잡으면(controllerchange) — 최초 설치가 아닌 '업데이트'일 때만 — 화면을 한 번 새로고침해 최신 버전을 바로 띄웁니다. */
+function setupServiceWorkerUpdate() {
+  if (!('serviceWorker' in navigator)) return;
+  var sw = navigator.serviceWorker;
+  var hadController = !!sw.controller;   // 이미 이전 서비스 워커가 제어 중이었는지 (최초 설치와 업데이트 구분)
+  var reloading = false;                 // 무한 새로고침 방지
+  sw.addEventListener('controllerchange', function () {
+    if (!hadController) { hadController = true; return; }   // 최초 설치: 새로고침 없이, 이제부터 업데이트 대상
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+  var reg = null;
+  var checkUpdate = function () {
+    if (!reg) return;
+    try { var p = reg.update(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
   };
-  if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
+  try {
+    sw.register('sw.js', { updateViaCache: 'none' }).then(function (r) {
+      reg = r;
+      checkUpdate();   // 등록 직후 새 버전 확인
+    }).catch(function () {});
+  } catch (e) {}
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') checkUpdate();   // 앱을 다시 열 때마다 새 버전 확인
+  });
+  window.addEventListener('online', checkUpdate);
 }
 
 /* ───────────────────────── 시작 ───────────────────────── */

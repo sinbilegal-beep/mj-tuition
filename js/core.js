@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v7';
+  MT.APPVER = 'v8';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
