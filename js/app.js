@@ -7,7 +7,7 @@ var MKEY = 'mjt_month_v1';   // 마지막으로 보던 월
 
 var ST = {
   token: '', month: '', months: [], students: [], contacts: [], templates: [], settings: {}, logs: [], logMap: {},
-  filter: '전체', q: '', selected: {}, bulkIds: {}, editingTplNew: false, busy: false, seq: {}
+  filter: '전체', q: '', selected: {}, bulkIds: {}, editingTplNew: false, busy: false, seq: {}, aseq: {}, editName: ''
 };
 var memoTimers = {};
 
@@ -107,7 +107,7 @@ function applyData(r) {
   ST.settings = r.settings || {};
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
-  ST.selected = {}; ST.bulkIds = {}; ST.seq = {};
+  ST.selected = {}; ST.bulkIds = {}; ST.seq = {}; ST.aseq = {}; ST.editName = '';
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
   el('monthSel').innerHTML = ST.months.map(function (m) {
     return '<option value="' + MT.esc(m) + '">' + MT.esc(m) + (m === ST.month ? ' (보는 중)' : '') + '</option>';
@@ -149,8 +149,43 @@ function smsControlHtml(name, phone, msg) {
   return '<button class="btn send off" type="button" data-act="sms" data-name="' + MT.esc(name) + '" title="연락처를 먼저 입력해 주세요">📱 문자 보내기</button>';
 }
 
-function feeCell(label, val, cls) {
-  return '<div class="fee' + (cls ? ' ' + cls : '') + '"><span>' + label + '</span><b>' + MT.fmtWon(val) + '</b></div>';
+function feeCell(label, val, cls, key) {
+  return '<div class="fee' + (cls ? ' ' + cls : '') + '" data-feewrap="' + key + '"><span>' + label + '</span><b data-fee="' + key + '">' + MT.fmtWon(val) + '</b></div>';
+}
+
+function badgesHtml(s, name) {
+  var log = ST.logMap[name];
+  var sent = MT.statusOf(log) === '보냄';
+  var h = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(s.total) + '</span>';
+  if (s.unpaid > 0) h += '<span class="badge unpaid" data-badge="unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
+  if (s.binder > 0) h += '<span class="badge binder" data-badge="binder">바인더 ' + MT.fmtWon(s.binder) + '</span>';
+  h += '<span class="badge st ' + (sent ? 'sent' : 'unsent') + '" data-badge="st">' + (sent ? ('보냄 ✅' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '')) : '미발송') + '</span>';
+  return h;
+}
+
+/** 금액 수정 패널 (평소엔 hidden — ‘✏️ 금액 수정’을 누른 카드만 열림) */
+function amountEditHtml(s) {
+  var name = s.name;
+  var open = ST.editName === name;
+  var feeChips = MT.FEE_PRESETS.map(function (v) {
+    var on = Number(s.fee) === v;
+    return '<button type="button" class="chip achip' + (on ? ' on' : '') + '" data-act="aedit-set" data-name="' + MT.esc(name) + '" data-field="fee" data-v="' + v + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(MT.feePresetLabel(v)) + '</button>';
+  }).join('');
+  var binderChips = MT.BINDER_PRESETS.map(function (v) {
+    var on = Number(s.binder) === v;
+    return '<button type="button" class="chip achip' + (on ? ' on' : '') + '" data-act="aedit-set" data-name="' + MT.esc(name) + '" data-field="binder" data-v="' + v + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(MT.fmtWon(v)) + '</button>';
+  }).join('');
+  function num(field, label, val) {
+    return '<input class="anum" type="text" inputmode="numeric" autocomplete="off" data-ak="' + field + '" data-name="' + MT.esc(name) + '" value="' + MT.digits(val) + '" placeholder="0" aria-label="' + MT.esc(name) + ' ' + label + ' 직접 입력">';
+  }
+  return '<div class="aedit' + (open ? '' : ' hidden') + '" data-aedit="' + MT.esc(name) + '">' +
+    '<div class="aerow"><span class="lab">교육비</span><div class="chips">' + feeChips + '</div>' + num('fee', '교육비', s.fee) + '</div>' +
+    '<div class="aerow"><span class="lab">바인더</span><div class="chips">' + binderChips + '</div>' + num('binder', '바인더', s.binder) + '</div>' +
+    '<div class="aerow"><span class="lab">미납액</span><div class="chips"></div>' + num('unpaid', '미납액', s.unpaid) + '</div>' +
+    '<div class="aefoot"><span class="aesum">합계 <b data-aesum>' + MT.fmtWon(s.total) + '</b></span>' +
+      '<button class="btn sm primary" type="button" data-act="aedit-save" data-name="' + MT.esc(name) + '">저장</button>' +
+      '<button class="btn sm" type="button" data-act="aedit-cancel" data-name="' + MT.esc(name) + '">취소</button></div>' +
+  '</div>';
 }
 
 function cardHtml(s) {
@@ -161,20 +196,20 @@ function cardHtml(s) {
   var ids = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
   var memo = log ? (log.memo || '') : '';
   var msg = MT.messageFor(s, ctx());
-  var badges = '<span class="badge pay">합계 ' + MT.fmtWon(s.total) + '</span>';
-  if (s.unpaid > 0) badges += '<span class="badge unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
-  if (s.binder > 0) badges += '<span class="badge binder">바인더 ' + MT.fmtWon(s.binder) + '</span>';
-  badges += '<span class="badge st ' + (sent ? 'sent' : 'unsent') + '" data-badge="st">' + (sent ? ('보냄 ✅' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '')) : '미발송') + '</span>';
 
   return '<article class="card' + (sent ? ' sent' : '') + '" data-name="' + MT.esc(name) + '">' +
     '<div class="chead">' +
       '<label class="cbx" title="여러 명 선택(일괄 공지)"><input type="checkbox" data-act="sel" data-name="' + MT.esc(name) + '"' + (ST.selected[name] ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 선택"></label>' +
       '<div class="who"><span class="nm">' + MT.esc(name) + '</span></div>' +
-      '<div class="badges">' + badges + '</div>' +
+      '<div class="badges">' + badgesHtml(s, name) + '</div>' +
     '</div>' +
-    '<div class="fees">' +
-      feeCell('교육비', s.fee) + feeCell('미납액', s.unpaid, s.unpaid > 0 ? 'warn' : '') + feeCell('바인더', s.binder, s.binder > 0 ? 'warn' : '') + feeCell('합계', s.total, 'sum') +
+    '<div class="feeswrap">' +
+      '<div class="fees">' +
+        feeCell('교육비', s.fee, '', 'fee') + feeCell('미납액', s.unpaid, s.unpaid > 0 ? 'warn' : '', 'unpaid') + feeCell('바인더', s.binder, s.binder > 0 ? 'warn' : '', 'binder') + feeCell('합계', s.total, 'sum', 'total') +
+      '</div>' +
+      '<button class="btn sm aeditbtn" type="button" data-act="aedit-open" data-name="' + MT.esc(name) + '" aria-expanded="' + (ST.editName === name ? 'true' : 'false') + '" title="이 학생의 교육비·미납액·바인더 금액을 고칩니다">✏️ 금액 수정</button>' +
     '</div>' +
+    amountEditHtml(s) +
     '<div class="crow"><span class="lab">📱 연락처</span>' +
       '<input class="phone" type="tel" inputmode="tel" data-k="phone" data-name="' + MT.esc(name) + '" value="' + MT.esc(phone) + '" placeholder="학부모 연락처를 입력하세요" autocomplete="off" aria-label="' + MT.esc(name) + ' 학부모 연락처">' +
       '<button class="btn sm" type="button" data-act="savephone" data-name="' + MT.esc(name) + '">저장</button>' +
@@ -221,11 +256,21 @@ function paintCard(name) {
   var phone = phoneOf(name);
   var msg = MT.messageFor(s, ctx());
   card.classList.toggle('sent', sent);
-  var badge = card.querySelector('[data-badge="st"]');
-  if (badge) {
-    badge.className = 'badge st ' + (sent ? 'sent' : 'unsent');
-    badge.innerHTML = sent ? ('보냄 ✅' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '')) : '미발송';
+  var bds = card.querySelector('.badges');
+  if (bds) bds.innerHTML = badgesHtml(s, name);
+  var feeVals = { fee: s.fee, unpaid: s.unpaid, binder: s.binder, total: s.total };
+  for (var fk in feeVals) {
+    var fb = card.querySelector('[data-fee="' + fk + '"]');
+    if (fb) fb.textContent = MT.fmtWon(feeVals[fk]);
   }
+  var wu = card.querySelector('[data-feewrap="unpaid"]');
+  if (wu) wu.classList.toggle('warn', Number(s.unpaid) > 0);
+  var wb = card.querySelector('[data-feewrap="binder"]');
+  if (wb) wb.classList.toggle('warn', Number(s.binder) > 0);
+  var panel = card.querySelector('[data-aedit]');
+  if (panel) panel.classList.toggle('hidden', ST.editName !== name);
+  var aeb = card.querySelector('[data-act="aedit-open"]');
+  if (aeb) aeb.setAttribute('aria-expanded', ST.editName === name ? 'true' : 'false');
   var chips = card.querySelectorAll('.tplchip');
   for (var i = 0; i < chips.length; i++) {
     var on = ids.indexOf(chips[i].getAttribute('data-id')) >= 0;
@@ -252,6 +297,75 @@ function paintCard(name) {
   if (mi && document.activeElement !== mi && mi.value !== memo) mi.value = memo;
   var pi = card.querySelector('.phone');
   if (pi && document.activeElement !== pi && pi.value !== phone) pi.value = phone;
+}
+
+/* ───────────────────────── 금액 수정 (낙관적 UI) ───────────────────────── */
+function readAmountPanel(card) {
+  var f = card.querySelector('[data-ak="fee"]');
+  var u = card.querySelector('[data-ak="unpaid"]');
+  var b = card.querySelector('[data-ak="binder"]');
+  var fee = MT.amountInt(f ? f.value : 0);
+  var unpaid = MT.amountInt(u ? u.value : 0);
+  var binder = MT.amountInt(b ? b.value : 0);
+  return { fee: fee, unpaid: unpaid, binder: binder, total: MT.amountTotal(fee, unpaid, binder) };
+}
+
+/** 패널 칸을 현재 저장된 학생 금액으로 채움 (패널 열 때) */
+function syncAmountPanel(name) {
+  var card = cardEl(name), s = studentByName(name);
+  if (!card || !s) return;
+  var panel = card.querySelector('[data-aedit]');
+  if (!panel) return;
+  panel.querySelector('[data-ak="fee"]').value = MT.digits(s.fee);
+  panel.querySelector('[data-ak="unpaid"]').value = MT.digits(s.unpaid);
+  panel.querySelector('[data-ak="binder"]').value = MT.digits(s.binder);
+  updateAmountPanel(name);
+}
+
+/** 패널의 칩 선택 상태·실시간 합계 표시 갱신 */
+function updateAmountPanel(name) {
+  var card = cardEl(name);
+  if (!card) return null;
+  var panel = card.querySelector('[data-aedit]');
+  if (!panel) return null;
+  var cur = readAmountPanel(card);
+  var sumEl = panel.querySelector('[data-aesum]');
+  if (sumEl) sumEl.textContent = MT.fmtWon(cur.total);
+  var chips = panel.querySelectorAll('.achip');
+  for (var i = 0; i < chips.length; i++) {
+    var field = chips[i].getAttribute('data-field');
+    var v = Number(chips[i].getAttribute('data-v'));
+    var on = Number(cur[field]) === v;
+    chips[i].classList.toggle('on', on);
+    chips[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  return cur;
+}
+
+function saveAmounts(name, next) {
+  var s = studentByName(name);
+  if (!s) return;
+  var prev = { fee: Number(s.fee) || 0, unpaid: Number(s.unpaid) || 0, binder: Number(s.binder) || 0, total: Number(s.total) || 0 };
+  var fee = MT.amountInt(next.fee), unpaid = MT.amountInt(next.unpaid), binder = MT.amountInt(next.binder);
+  var total = MT.amountTotal(fee, unpaid, binder);
+  // 낙관적 UI: 화면 금액·합계·배지·상단 요약·미리보기·sms 링크를 먼저 즉시 바꿈
+  s.fee = fee; s.unpaid = unpaid; s.binder = binder; s.total = total;
+  ST.editName = '';
+  ST.aseq[name] = (ST.aseq[name] || 0) + 1;
+  var mySeq = ST.aseq[name];
+  paintCard(name); updateFilters(); updateSummary();
+  call('apiSaveAmounts', [{ month: ST.month, student: name, tuition: fee, unpaid: unpaid, binder: binder }], function (r) {
+    if (ST.aseq[name] !== mySeq) return;
+    var sv = r.student;
+    s.fee = sv.fee; s.unpaid = sv.unpaid; s.binder = sv.binder; s.total = sv.total;
+    paintCard(name); updateFilters(); updateSummary();
+    toast(name + ' 학생 금액을 저장했습니다.');
+  }, function (r) {
+    if (ST.aseq[name] !== mySeq) return;
+    s.fee = prev.fee; s.unpaid = prev.unpaid; s.binder = prev.binder; s.total = prev.total;
+    paintCard(name); updateFilters(); updateSummary();
+    toast((r && r.message) || '금액을 저장하지 못했습니다.', true);
+  });
 }
 
 function updateSummary() {
@@ -405,7 +519,7 @@ function syncNextMonthBtn() {
 function createNextMonth() {
   var info = nextMonthInfo();
   if (!info || info.exists) return;
-  if (!confirm('‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 새로 만들까요?\n(금액·공지사항은 만든 뒤 시트에서 수정합니다)')) return;
+  if (!confirm('‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 새로 만들까요?\n(새 달 탭의 바인더는 0원으로 초기화되고, 교육비·미납액은 그대로 복사됩니다. 금액은 카드의 ‘✏️ 금액 수정’에서 언제든 고칠 수 있습니다)')) return;
   call('apiCreateNextMonth', [{ from: ST.month, to: info.to }], function (r) {
     ST.months = r.months || ST.months;
     toast('‘' + r.month + '’ 탭을 만들었습니다.');
@@ -559,6 +673,30 @@ function bindEvents() {
     if (!t) return;
     var act = t.getAttribute('data-act');
     var name = t.getAttribute('data-name');
+    if (act === 'aedit-open') {
+      ST.editName = (ST.editName === name) ? '' : name;
+      if (ST.editName) syncAmountPanel(name);
+      paintCard(name);
+      if (ST.editName) {
+        try { var afi = cardEl(name).querySelector('[data-ak="fee"]'); afi.focus(); afi.select(); } catch (e) {}
+      }
+      return;
+    }
+    if (act === 'aedit-cancel') { ST.editName = ''; paintCard(name); return; }
+    if (act === 'aedit-set') {
+      var acard = cardEl(name);
+      if (!acard) return;
+      var ainp = acard.querySelector('[data-ak="' + t.getAttribute('data-field') + '"]');
+      if (ainp) ainp.value = t.getAttribute('data-v');
+      updateAmountPanel(name);
+      return;
+    }
+    if (act === 'aedit-save') {
+      var scard = cardEl(name);
+      if (!scard) return;
+      saveAmounts(name, readAmountPanel(scard));
+      return;
+    }
     if (act === 'pv') {
       var pv = t.closest('.preview');
       var open = pv.classList.toggle('open');
@@ -604,7 +742,14 @@ function bindEvents() {
 
   el('list').addEventListener('input', function (ev) {
     var t = ev.target;
-    if (!t || !t.classList || !t.classList.contains('memo')) return;
+    if (!t || !t.classList) return;
+    if (t.classList.contains('anum')) {
+      var d = MT.digits(t.value);
+      if (t.value !== d) t.value = d;
+      updateAmountPanel(t.getAttribute('data-name'));
+      return;
+    }
+    if (!t.classList.contains('memo')) return;
     var name = t.getAttribute('data-name');
     var val = t.value;
     ensureProvisionalLog(name);
@@ -621,6 +766,19 @@ function bindEvents() {
     if (ev.key === 'Enter' && t && t.classList && t.classList.contains('phone')) {
       ev.preventDefault();
       savePhone(t.getAttribute('data-name'));
+      return;
+    }
+    if (t && t.classList && t.classList.contains('anum')) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        var an = t.getAttribute('data-name');
+        var ac = cardEl(an);
+        if (ac) saveAmounts(an, readAmountPanel(ac));
+      } else if (ev.key === 'Escape') {
+        var an2 = t.getAttribute('data-name');
+        ST.editName = '';
+        paintCard(an2);
+      }
     }
   });
 
@@ -660,16 +818,30 @@ function bindEvents() {
 }
 
 /* ───────────────────────── 시작 ───────────────────────── */
+function applyVersion() {
+  var v = (typeof MT !== 'undefined' && MT.APPVER) ? MT.APPVER : '';
+  if (el('hdrVer')) el('hdrVer').textContent = v;
+  if (el('lockVer')) el('lockVer').textContent = v;
+}
 function boot() {
+  applyVersion();
   bindEvents();
   ST.token = tokGet();
   ST.month = savedMonth();
   if (ST.token) {
+    // 저장된 토큰이 있으면 서버 응답을 기다리지 않고 잠금 화면을 바로 숨깁니다 (앱을 열 때마다 PIN 화면이 먼저 뜨지 않게)
+    el('lock').classList.add('hidden');
+    el('app').classList.remove('hidden');
+    showLoading(true);
     call('apiLoad', [{ month: ST.month }], function (r) {
-      el('lock').classList.add('hidden');
-      el('app').classList.remove('hidden');
+      showLoading(false);
       applyData(r);
-    }, function (r) { showLock((r && r.message) || ''); });
+    }, function (r) {
+      // unauthorized 는 call() 안에서 lockNow() 로 이미 처리됩니다.
+      // 그 외 일시적 오류에서는 잠금 화면으로 쫓아내지 않고 저장된 토큰을 유지한 채 안내만 띄웁니다.
+      showLoading(false);
+      toast((r && r.message) || '데이터를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.', true);
+    });
   } else {
     showLock('');
   }

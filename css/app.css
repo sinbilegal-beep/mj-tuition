@@ -173,6 +173,37 @@ body.modalopen { overflow: hidden; }
 .fee.warn b { color: var(--red); }
 .fee.sum b { color: var(--teal-dark); }
 
+/* 버전 표시·금액 수정 */
+.ver {
+  display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .2px; line-height: 1.5;
+  color: var(--teal-dark); background: var(--teal-soft); border-radius: 6px; padding: 0 5px; vertical-align: 1px;
+}
+.feeswrap { display: flex; align-items: stretch; gap: 6px; margin-top: 9px; }
+.feeswrap .fees { flex: 1 1 auto; margin-top: 0; min-width: 0; }
+.aeditbtn {
+  flex: 0 0 auto; height: auto; padding: 0 9px; font-size: 12px; border-radius: 10px;
+  background: #fff; color: var(--teal-dark); border-color: #c9e4dd;
+}
+.aeditbtn:hover { background: var(--teal-soft); }
+.aeditbtn[aria-expanded="true"] { background: var(--teal-soft); border-color: var(--teal); }
+.aedit {
+  margin-top: 8px; border: 1px solid #c9e4dd; background: #f4faf8; border-radius: 12px; padding: 10px 11px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.aerow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.aerow .lab { flex: 0 0 44px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.aerow .chips { flex: 1 1 auto; }
+.aerow .achip { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+.aerow .chips:empty { display: none; }
+.anum {
+  flex: 0 0 92px; width: 92px; height: 32px; border: 1px solid var(--line); border-radius: 8px;
+  padding: 0 8px; font-size: 13px; font-weight: 700; text-align: right; background: #fff; font-variant-numeric: tabular-nums;
+}
+.anum:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+.aefoot { display: flex; align-items: center; gap: 6px; border-top: 1px dashed #cfe3de; padding-top: 8px; }
+.aesum { margin-right: auto; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.aesum b { font-size: 15px; color: var(--teal-dark); font-weight: 800; margin-left: 4px; }
+
 .crow { display: flex; align-items: center; gap: 7px; margin-top: 8px; }
 .crow.col { align-items: flex-start; }
 .crow.col .lab { padding-top: 7px; }
@@ -286,6 +317,10 @@ body.modalopen { overflow: hidden; }
   .card { padding: 12px 12px 13px; border-radius: 14px; }
   .who .nm { font-size: 18px; }
   .badges { margin-left: 0; width: 100%; justify-content: flex-start; padding-left: 34px; }
+  .feeswrap { gap: 5px; }
+  .aeditbtn { padding: 0 8px; font-size: 11.5px; }
+  .aerow .lab { flex-basis: 42px; }
+  .anum { flex-basis: 84px; width: 84px; }
   .fees { grid-template-columns: repeat(2, 1fr); }
   .crow .lab { flex-basis: 64px; font-size: 11.5px; }
   .cacts .btn { flex: 1 1 auto; }

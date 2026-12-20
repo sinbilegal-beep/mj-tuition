@@ -3,7 +3,34 @@
   'use strict';
   var MT = {};
 
+  /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
+  MT.APPVER = 'v5';
+
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
+
+  /** 금액 수정 패널의 교육비·바인더 프리셋 (원) */
+  MT.FEE_PRESETS = [400000, 480000, 500000, 530000];
+  MT.BINDER_PRESETS = [0, 5000];
+
+  /** 프리셋 칩 이름: 400000 → "40만", 5000 → "5,000원" */
+  MT.feePresetLabel = function (n) {
+    var v = Math.round(Number(n) || 0);
+    if (v > 0 && v % 10000 === 0) return (v / 10000) + '만';
+    return MT.fmtWon(v);
+  };
+
+  /** 금액 입력값 → 0 이상 정수 (빈칸·음수·숫자 아님은 0) */
+  MT.amountInt = function (v) {
+    var s = String(v == null ? '' : v).trim();
+    if (s.charAt(0) === '-') return 0;
+    var n = Math.round(Number(s.replace(/[^0-9]/g, '') || 0));
+    return (isFinite(n) && n > 0) ? n : 0;
+  };
+
+  /** 금액 합계 = 교육비 + 미납액 + 바인더 */
+  MT.amountTotal = function (fee, unpaid, binder) {
+    return MT.amountInt(fee) + MT.amountInt(unpaid) + MT.amountInt(binder);
+  };
 
   /** 마무리 인사말 기본값 — 설정에 값이 없을 때 문자 맨 마지막에 붙습니다 (빈 문자열로 저장하면 안 붙음) */
   MT.DEFAULT_GREETING = '항상 믿고 보내주셔서 감사합니다. 다음 달에도 아이의 성장을 위해 최선을 다하겠습니다.';

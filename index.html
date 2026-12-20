@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=4">
+<link rel="stylesheet" href="css/app.css?v=5">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub">원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v5</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -33,7 +33,7 @@
         <div class="logo">₩</div>
         <div>
           <div class="title">엠앤제이 교육비 문자</div>
-          <div class="sub">원장님 전용 · <span id="hdrMonth">-</span></div>
+          <div class="sub"><span class="ver" id="hdrVer">v5</span> · 원장님 전용 · <span id="hdrMonth">-</span></div>
         </div>
       </div>
       <div class="topbtns">
@@ -112,7 +112,7 @@
 
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="js/core.js?v=4"></script>
-<script src="js/app.js?v=4"></script>
+<script src="js/core.js?v=5"></script>
+<script src="js/app.js?v=5"></script>
 </body>
 </html>
