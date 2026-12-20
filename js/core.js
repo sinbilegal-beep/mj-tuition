@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v6';
+  MT.APPVER = 'v7';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -109,6 +109,38 @@
   /** 금액 수정 패널의 교육비·바인더 프리셋 (원) */
   MT.FEE_PRESETS = [400000, 480000, 500000, 530000];
   MT.BINDER_PRESETS = [0, 5000];
+
+  /* ───── v7 · 진도관리앱 학생 불러오기 · 휴원/퇴원 자동 숨김 ───── */
+  /** 진도관리앱(학생DB) 상태가 휴원·퇴원이면 교육비 앱에서 자동으로 숨김 */
+  MT.isProgressHidden = function (status) {
+    var s = String(status == null ? '' : status).replace(/\s+/g, '');
+    return s === '휴원' || s === '퇴원';
+  };
+
+  /** 화면·건수·일괄발송 대상에 쓸 학생 목록 — 휴원·퇴원 학생을 뺌 (progressStatus 가 없는 기존 캐시는 그대로 보임) */
+  MT.visibleStudents = function (students) {
+    return (students || []).filter(function (s) { return !MT.isProgressHidden(s && s.progressStatus); });
+  };
+
+  /** 자동으로 숨긴 휴원·퇴원 학생 목록 */
+  MT.hiddenStudents = function (students) {
+    return (students || []).filter(function (s) { return MT.isProgressHidden(s && s.progressStatus); });
+  };
+
+  /** 학생 불러오기 모달의 단가 기본값 — 50만원 */
+  MT.IMPORT_FEE_DEFAULT = 500000;
+
+  /** 불러오기 목록에서 체크된 학생만 apiAddStudents items 로 변환: rows=[{name, fee, checked}] → [{name, tuition, binder:0}] */
+  MT.importPayloadItems = function (rows) {
+    var out = [];
+    (rows || []).forEach(function (r) {
+      if (!r || !r.checked) return;
+      var name = String(r.name == null ? '' : r.name).trim();
+      if (!name) return;
+      out.push({ name: name, tuition: MT.amountInt(r.fee), binder: 0 });
+    });
+    return out;
+  };
 
   /** 프리셋 칩 이름: 400000 → "40만", 5000 → "5,000원" */
   MT.feePresetLabel = function (n) {
