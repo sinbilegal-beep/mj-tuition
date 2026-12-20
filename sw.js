@@ -1,12 +1,12 @@
-/* 엠앤제이 교육비 문자 서비스 워커 (v1)
+/* 엠앤제이 교육비 문자 서비스 워커 (v2)
  * 화면 껍데기(HTML·CSS·JS·아이콘)만 캐시합니다. 데이터 API(script.google.com)는 캐시하지 않습니다. */
-var CACHE_NAME = 'mjt-shell-v1';
+var CACHE_NAME = 'mjt-shell-v2';
 var SHELL = [
   './',
   'index.html',
-  'css/app.css?v=1',
-  'js/core.js?v=1',
-  'js/app.js?v=1',
+  'css/app.css?v=2',
+  'js/core.js?v=2',
+  'js/app.js?v=2',
   'manifest.json',
   'icons/icon-192.png',
   'icons/icon-512.png'

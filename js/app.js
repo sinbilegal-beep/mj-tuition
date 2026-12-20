@@ -577,6 +577,14 @@ function bindEvents() {
     if (act === 'sms') {
       var phone = phoneOf(name);
       if (!MT.digits(phone)) { ev.preventDefault(); toast('연락처를 먼저 입력해 주세요.', true); return; }
+      // 문자 앱이 본문을 일부 잘라 열어도 전체 문구를 붙여넣을 수 있게 클립보드에 조용히 백업 (실패는 무시 · sms: 이동을 막지 않음)
+      try {
+        var sSms = studentByName(name);
+        if (sSms && navigator.clipboard && navigator.clipboard.writeText) {
+          var pSms = navigator.clipboard.writeText(MT.messageFor(sSms, ctx()));
+          if (pSms && pSms.catch) pSms.catch(function () {});
+        }
+      } catch (e) {}
       saveLog(name, { status: '보냄' });   // 누르는 즉시 낙관적으로 보냄 표시 · 발송기록 저장
       return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
     }

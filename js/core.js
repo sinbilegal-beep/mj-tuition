@@ -3,7 +3,7 @@
   'use strict';
   var MT = {};
 
-  MT.DEFAULT_ACADEMY = '엠앤제이(M&J)수학학원';
+  MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
   /** 숫자 → "500,000원" (음수는 -500,000원) */
   MT.fmtWon = function (n) {
@@ -24,10 +24,13 @@
     return d.length >= 9 && d.length <= 15;
   };
 
+  /** sms: 앱에 넘길 본문 — 반각 & 는 삼성 메시지 앱이 주소 구분자로 오해해 그 뒤를 잘라내므로 전각 ＆(U+FF06)로 바꿔 넣습니다 */
+  MT.smsBody = function (text) { return String(text == null ? '' : text).replace(/&/g, '＆'); };
+
   /** 휴대폰 문자 앱에 넘길 주소. Android 는 sms:번호?body=, iOS 는 sms:번호&body= */
   MT.smsHref = function (phone, text, isIOS) {
     var d = MT.digits(phone);
-    var body = encodeURIComponent(String(text == null ? '' : text));
+    var body = encodeURIComponent(MT.smsBody(text));
     return isIOS ? ('sms:' + d + '&body=' + body) : ('sms:' + d + '?body=' + body);
   };
 
