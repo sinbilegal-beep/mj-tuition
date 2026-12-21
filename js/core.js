@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v13';
+  MT.APPVER = 'v14';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -384,6 +384,77 @@
     var ids = MT.groupNoticeIds(names, ctx.logMap, ctx.templates);
     var sel = (ctx.templates || []).filter(function (t) { return ids.indexOf(String(t.id)) >= 0; });
     return MT.buildGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: sel });
+  };
+
+  /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */
+  /** 빠른 메모 칩 목록 localStorage 키 · 기본 프리셋 4개 · 구분자 · 최대 길이 */
+  MT.MEMO_CHIPS_KEY = 'mjt_memo_chips_v1';
+  MT.DEFAULT_MEMO_CHIPS = ['특강비 포함', '교재비 별도', '보강 반영', '형제 합산'];
+  MT.MEMO_SEP = ' · ';
+  MT.MEMO_MAX_LEN = 200;
+  MT.MEMO_CHIP_MAX = 30;
+
+  /** 저장된 칩 목록 정리 — 문자열(JSON)·배열 모두 받아 앞뒤 공백 제거 · 빈 값·중복 제거 · 24자 제한 · 최대 30개.
+   *  값이 없거나(undefined/null) 망가진 JSON 이면 기본 프리셋 4개, 빈 배열([])은 ‘칩 없음’ 그대로 반환합니다. */
+  MT.parseMemoChips = function (raw) {
+    if (raw === undefined || raw === null) return MT.DEFAULT_MEMO_CHIPS.slice();
+    var arr = raw;
+    if (typeof raw === 'string') {
+      try { arr = JSON.parse(raw); } catch (e) { return MT.DEFAULT_MEMO_CHIPS.slice(); }
+    }
+    if (Object.prototype.toString.call(arr) !== '[object Array]') return MT.DEFAULT_MEMO_CHIPS.slice();
+    var out = [], seen = {};
+    for (var i = 0; i < arr.length && out.length < MT.MEMO_CHIP_MAX; i++) {
+      var s = String(arr[i] == null ? '' : arr[i]).replace(/\s+/g, ' ').trim().slice(0, 24);
+      if (!s || seen[s]) continue;
+      seen[s] = true;
+      out.push(s);
+    }
+    return out;
+  };
+
+  /** 메모 문자열 → '·' 로 나눈 조각(앞뒤 공백 제거 · 빈 조각 제외) */
+  MT.memoSegments = function (memo) {
+    var out = [];
+    String(memo == null ? '' : memo).split('·').forEach(function (x) {
+      var s = x.replace(/\s+/g, ' ').trim();
+      if (s) out.push(s);
+    });
+    return out;
+  };
+
+  /** 메모에 이 칩 문구가 조각으로 들어 있는지 (예: '특강비 포함' / '학부모 요청 · 특강비 포함') */
+  MT.memoHasChip = function (memo, phrase) {
+    var p = String(phrase == null ? '' : phrase).replace(/\s+/g, ' ').trim();
+    if (!p) return false;
+    return MT.memoSegments(memo).indexOf(p) >= 0;
+  };
+
+  /** 칩 클릭 — 메모에 없으면 끝에 ' · 문구' 로 이어 붙이고, 이미 같은 문구가 있으면 그 조각만 뺍니다 */
+  MT.memoToggleChip = function (memo, phrase) {
+    var p = String(phrase == null ? '' : phrase).replace(/\s+/g, ' ').trim();
+    var segs = MT.memoSegments(memo);
+    if (!p) return segs.join(MT.MEMO_SEP);
+    var at = segs.indexOf(p);
+    if (at >= 0) segs.splice(at, 1); else segs.push(p);
+    return segs.join(MT.MEMO_SEP);
+  };
+
+  /** 칩 목록에 문구 추가 → { ok, chips, phrase?, reason?: 'empty' | 'dup' | 'full' } */
+  MT.memoChipAdd = function (chips, phrase) {
+    var p = String(phrase == null ? '' : phrase).replace(/\s+/g, ' ').trim().slice(0, 24);
+    var list = MT.parseMemoChips(chips);
+    if (!p) return { ok: false, reason: 'empty', chips: list };
+    if (list.indexOf(p) >= 0) return { ok: false, reason: 'dup', chips: list };
+    if (list.length >= MT.MEMO_CHIP_MAX) return { ok: false, reason: 'full', chips: list };
+    list.push(p);
+    return { ok: true, chips: list, phrase: p };
+  };
+
+  /** 칩 목록에서 문구 삭제 (없으면 그대로) */
+  MT.memoChipRemove = function (chips, phrase) {
+    var p = String(phrase == null ? '' : phrase).replace(/\s+/g, ' ').trim();
+    return MT.parseMemoChips(chips).filter(function (c) { return c !== p; });
   };
 
   /** 연락처 탭 [{name, phone}] → { 이름: '01012345678' (숫자만) } 맵 (번호가 빈 학생은 빈 문자열) */

@@ -15,6 +15,7 @@ var ST = {
   roster: { tab: 'current', q: '' }, // v9 — 👥 명단 관리 모달 상태
   binder: { q: '', sel: {}, busy: false },   // v10 — 📒 바인더 관리 모달 상태 (검색어 · 학생별 목표 바인더 금액 · 저장 중)
   sib: { name: '', names: [], unionIds: [] },   // v13 — 👨‍👩‍👧 형제·자매 선택 모달 상태 (누른 학생 · 묶인 이름 · 공지 합집합)
+  memoChips: MT.parseMemoChips(null),  // v14 — 📝 메모 빠른 칩 목록 (localStorage mjt_memo_chips_v1 · 기본 프리셋 4개)
   addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
   imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false }   // v7 — 진도관리앱에서 불러오기 상태
 };
@@ -305,6 +306,7 @@ function cardHtml(s) {
     '<div class="crow"><span class="lab">📝 메모</span>' +
       '<input class="memo" type="text" data-k="memo" data-name="' + MT.esc(name) + '" value="' + MT.esc(memo) + '" placeholder="학생별 한 줄 메모 (선택)" maxlength="200" autocomplete="off" aria-label="' + MT.esc(name) + ' 개인 메모">' +
     '</div>' +
+    memoChipsHtml(name, memo) +   // v14 — 메모 입력칸 바로 아래 빠른 칩 한 줄
     '<div class="preview">' +
       '<div class="pvhead"><span>문자 미리보기</span><span class="pvlen" data-pvlen>' + MT.byteLen(msg) + '자 · ' + MT.smsKind(msg) + '</span></div>' +
       '<pre class="pvtext" data-pvtext>' + MT.esc(msg) + '</pre>' +
@@ -449,6 +451,13 @@ function paintCard(name) {
   }
   var mi = card.querySelector('.memo');
   if (mi && document.activeElement !== mi && mi.value !== memo) mi.value = memo;
+  // v14 — 메모 내용에 따라 빠른 칩 on/off 도 즉시 맞춤 (타이핑·칩 클릭·서버 저장 모두)
+  var mchs = card.querySelectorAll('.memochip[data-act="memochip"]');
+  for (var mi2 = 0; mi2 < mchs.length; mi2++) {
+    var mOn = MT.memoHasChip(memo, mchs[mi2].getAttribute('data-chip'));
+    mchs[mi2].classList.toggle('on', mOn);
+    mchs[mi2].setAttribute('aria-pressed', mOn ? 'true' : 'false');
+  }
   var pi = card.querySelector('.phone');
   if (pi && document.activeElement !== pi && pi.value !== phone) pi.value = phone;
 }
@@ -769,6 +778,109 @@ function savePhone(name) {
     updateSummary(); cacheNow();
     toast(r.contact.phone ? '연락처를 저장했습니다.' : '연락처를 비웠습니다.');
   }, function (r) { toast((r && r.message) || '연락처를 저장하지 못했습니다.', true); });
+}
+
+/* ───────────────────────── v14 · 📝 자주 쓰는 메모 빠른 칩 ───────────────────────── */
+/** localStorage mjt_memo_chips_v1 에서 빠른 칩 목록을 읽습니다 (없거나 망가졌으면 기본 프리셋 4개) */
+function memoChipsLoad() {
+  var raw = null;
+  try { raw = localStorage.getItem(MT.MEMO_CHIPS_KEY); } catch (e) {}
+  ST.memoChips = MT.parseMemoChips(raw);
+}
+function memoChipsSave() {
+  try { localStorage.setItem(MT.MEMO_CHIPS_KEY, JSON.stringify(ST.memoChips || [])); } catch (e) {}
+}
+/** 카드 하나의 빠른 칩 줄 내부 HTML — 지금 칩 목록(ST.memoChips) + ‘+ 칩 관리’ 버튼 */
+function memoChipsInnerHtml(name, memo) {
+  var chips = ST.memoChips || [];
+  var html = chips.map(function (c) {
+    var on = MT.memoHasChip(memo, c);
+    return '<button type="button" class="chip memochip' + (on ? ' on' : '') + '" data-act="memochip" data-name="' + MT.esc(name) + '" data-chip="' + MT.esc(c) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + (on ? '메모에서 빼기: ' : '메모에 넣기: ') + MT.esc(c) + '">' + MT.esc(c) + '</button>';
+  }).join('');
+  html += '<button type="button" class="chip memochip mng" data-act="memochip-manage" data-name="' + MT.esc(name) + '" title="자주 쓰는 메모 문구 추가·삭제">+ 칩 관리</button>';
+  return html;
+}
+function memoChipsHtml(name, memo) {
+  return '<div class="memochips" data-memochips="' + MT.esc(name) + '" role="group" aria-label="' + MT.esc(name) + ' 자주 쓰는 메모">' + memoChipsInnerHtml(name, memo) + '</div>';
+}
+/** 칩 목록이 바뀌었을 때 모든 카드의 칩 줄만 다시 그림 (입력 중인 다른 칸은 건드리지 않음) */
+function refreshMemoChips() {
+  var cards = el('list').querySelectorAll('.card');
+  for (var i = 0; i < cards.length; i++) {
+    var box = cards[i].querySelector('.memochips');
+    if (!box) continue;
+    var nm = cards[i].getAttribute('data-name');
+    var lg = ST.logMap[nm];
+    box.innerHTML = memoChipsInnerHtml(nm, lg ? (lg.memo || '') : '');
+  }
+}
+/** 칩 클릭 — 메모에 문구를 넣거나(이미 있으면 빼거나) 바로 낙관적 UI + apiSetSendLog 저장 (저장 버튼 불필요) */
+function toggleMemoChip(name, phrase) {
+  var card = cardEl(name);
+  if (!card) return;
+  var inp = card.querySelector('.memo');
+  var cur = ST.logMap[name] ? (ST.logMap[name].memo || '') : (inp ? inp.value : '');
+  var next = MT.memoToggleChip(cur, phrase);
+  if (next.length > MT.MEMO_MAX_LEN) { toast('메모는 200자까지 입력할 수 있습니다.', true); return; }
+  clearTimeout(memoTimers[name]);
+  memoTimers[name] = null;
+  ensureProvisionalLog(name);
+  if (inp) inp.value = next;
+  saveLog(name, { memo: next });   // saveLog 가 낙관적 UI·캐시를 먼저 바꾸고 apiSetSendLog 로 저장 (실패하면 이전 메모로 롤백)
+}
+/** 📝 메모 칩 관리 모달 — 칩 목록 렌더 */
+function renderChipList() {
+  var chips = ST.memoChips || [];
+  el('chipInfo').textContent = '칩 ' + chips.length + '개';
+  if (!chips.length) {
+    el('chipList').innerHTML = '<p class="chipempty">저장된 칩이 없습니다. 아래 칸에서 새 문구를 추가해 보세요.</p>';
+    return;
+  }
+  el('chipList').innerHTML = chips.map(function (c) {
+    return '<div class="chiprow" data-chip="' + MT.esc(c) + '">' +
+      '<span class="chiptext">' + MT.esc(c) + '</span>' +
+      '<button type="button" class="btn sm danger chipdel" data-chipact="del" data-chip="' + MT.esc(c) + '" title="이 칩 삭제" aria-label="' + MT.esc(c) + ' 칩 삭제">삭제</button>' +
+    '</div>';
+  }).join('');
+}
+function openChipModal() {
+  renderChipList();
+  showModal('chipModal');
+  try { el('chipNew').focus(); } catch (e) {}
+}
+function addMemoChip() {
+  var inp = el('chipNew');
+  var raw = String(inp.value || '').replace(/\s+/g, ' ').trim();
+  if (!raw) { toast('추가할 메모 문구를 입력해 주세요.', true); try { inp.focus(); } catch (e) {} return; }
+  var res = MT.memoChipAdd(ST.memoChips, raw);
+  if (!res.ok) {
+    toast(res.reason === 'dup' ? '이미 있는 칩입니다.' : (res.reason === 'full' ? '칩은 30개까지 만들 수 있습니다.' : '추가할 메모 문구를 입력해 주세요.'), true);
+    try { inp.focus(); inp.select(); } catch (e) {}
+    return;
+  }
+  ST.memoChips = res.chips;
+  memoChipsSave();
+  inp.value = '';
+  renderChipList();
+  refreshMemoChips();
+  toast('‘' + res.phrase + '’ 칩을 추가했습니다.');
+  try { inp.focus(); } catch (e) {}
+}
+function removeMemoChip(phrase) {
+  var before = (ST.memoChips || []).length;
+  ST.memoChips = MT.memoChipRemove(ST.memoChips, phrase);
+  if (ST.memoChips.length === before) return;
+  memoChipsSave();
+  renderChipList();
+  refreshMemoChips();
+  toast('‘' + phrase + '’ 칩을 삭제했습니다.');
+}
+function resetMemoChips() {
+  ST.memoChips = MT.DEFAULT_MEMO_CHIPS.slice();
+  memoChipsSave();
+  renderChipList();
+  refreshMemoChips();
+  toast('기본 칩 4개로 되돌렸습니다.');
 }
 
 /* ───────────────────────── v13 · 👨‍👩‍👧 형제·자매 묶어 보내기 ───────────────────────── */
@@ -1581,6 +1693,9 @@ function bindEvents() {
       return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
     }
     if (act === 'savephone') { savePhone(name); return; }
+    // v14 — 메모 빠른 칩: 누르면 메모에 넣기/빼기 + apiSetSendLog 즉시 저장 · ‘+ 칩 관리’ 는 관리 모달
+    if (act === 'memochip') { toggleMemoChip(name, t.getAttribute('data-chip')); return; }
+    if (act === 'memochip-manage') { openChipModal(); return; }
   });
 
   el('list').addEventListener('change', function (ev) {
@@ -1634,8 +1749,19 @@ function bindEvents() {
     }
   });
 
+  // v14 — 📝 메모 빠른 칩 관리 모달: 추가(Enter 포함) · 삭제 · 기본값 복원
+  el('chipAdd').addEventListener('click', addMemoChip);
+  el('chipReset').addEventListener('click', resetMemoChips);
+  el('chipNew').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); addMemoChip(); }
+  });
+  el('chipList').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-chipact="del"]') : null;
+    if (b) removeMemoChip(b.getAttribute('data-chip'));
+  });
+
   // 모달 공통: 닫기 버튼 · 바깥 클릭 · Esc
-  ['tplModal', 'setModal', 'sibModal'].forEach(function (id) {
+  ['tplModal', 'setModal', 'sibModal', 'chipModal'].forEach(function (id) {
     el(id).addEventListener('click', function (ev) {
       if (ev.target === el(id)) { hideModal(id); return; }
       var c = ev.target.closest ? ev.target.closest('[data-close]') : null;
@@ -1653,6 +1779,7 @@ function bindEvents() {
       if (!el('sibModal').classList.contains('hidden')) hideModal('sibModal');
       if (!el('rosterModal').classList.contains('hidden')) hideModal('rosterModal');
       if (!el('binderModal').classList.contains('hidden') && !ST.binder.busy) hideModal('binderModal');
+      if (!el('chipModal').classList.contains('hidden')) hideModal('chipModal');
     }
   });
 
@@ -1716,6 +1843,7 @@ function boot() {
   applyVersion();
   sortPrefsLoad();
   rosterPrefsLoad();
+  memoChipsLoad();   // v14 — 빠른 메모 칩 목록 (localStorage mjt_memo_chips_v1)
   bindEvents();
   updateSortBar();
   ST.token = tokGet();

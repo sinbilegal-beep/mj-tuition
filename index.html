@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=13">
+<link rel="stylesheet" href="css/app.css?v=14">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v13</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v14</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -32,7 +32,7 @@
       <div class="brand">
         <div class="logo">₩</div>
         <div class="title">엠앤제이 교육비 문자</div>
-        <span class="ver" id="hdrVer">v13</span>
+        <span class="ver" id="hdrVer">v14</span>
         <div class="hmeta"><span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
       </div>
       <div class="topbtns">
@@ -229,7 +229,25 @@
   </div>
 </div>
 
-<script src="js/core.js?v=13"></script>
-<script src="js/app.js?v=13"></script>
+<!-- ───────── 📝 메모 빠른 칩 관리 ───────── -->
+<div id="chipModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="chipTitle">
+  <div class="sheet chipsheet">
+    <div class="mhead"><h2 id="chipTitle">📝 메모 칩 관리</h2><button class="x" type="button" data-close="chipModal" aria-label="닫기">✕</button></div>
+    <p class="mdesc">학생 카드의 <b>📝 메모</b> 칸 아래에 보이는 빠른 칩 문구입니다. 칩을 누르면 메모에 바로 들어가고 시트에 저장됩니다. 여기서 추가·삭제한 칩은 이 기기에 저장됩니다.(이미 메모에 적어 둔 문구는 그대로 남습니다.)</p>
+    <div id="chipList" class="chiplist"></div>
+    <div class="chipaddrow">
+      <input id="chipNew" class="chipinput" type="text" maxlength="24" placeholder="새 메모 문구 (예: 학부모 요청 있음)" autocomplete="off" aria-label="새 메모 칩 문구">
+      <button id="chipAdd" class="btn primary sm" type="button">+ 추가</button>
+    </div>
+    <div class="mfoot chipfoot">
+      <span id="chipInfo" class="impinfo">칩 4개</span>
+      <button id="chipReset" class="btn sm ghost" type="button" title="기본 프리셋 4개로 되돌리기">기본값으로</button>
+      <button class="btn primary" type="button" data-close="chipModal">완료</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/core.js?v=14"></script>
+<script src="js/app.js?v=14"></script>
 </body>
 </html>
