@@ -177,14 +177,35 @@ body.modalopen { overflow: hidden; }
 .chip.on i { background: rgba(255, 255, 255, .24); }
 .nohint { font-size: 12.5px; color: var(--muted); }
 
-.bulkbar {
-  background: #f2f9f7; border: 1px solid #c9e4dd; border-radius: 12px; padding: 10px 12px;
-  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+/* ───────── v12 · 발송/미납 요약 바(#statsBar) · 하단 플로팅 공지 일괄 바(#bulkBar) ───────── */
+.statsbar {
+  background: #fff; border: 1px solid var(--line); border-radius: 12px;
+  padding: 5px 12px; margin: -4px 0 10px;
+  font-size: 12px; line-height: 1.55; color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
-.bulkinfo { font-size: 13px; }
-.bulkinfo .bulkhint { color: var(--muted); font-size: 12px; margin-left: 4px; }
-.bulkchips { flex: 1 1 200px; }
-.bulkacts { display: flex; gap: 6px; flex-wrap: wrap; }
+.statsbar .sb-scope { font-weight: 800; color: var(--teal-dark); }
+.statsbar .sb-item b { font-weight: 800; color: var(--ink); }
+.statsbar .sb-sent b { color: var(--green); }
+.statsbar .sb-unpaid.on, .statsbar .sb-unpaid.on b { color: var(--red); }
+.statsbar .sbsep { color: #b9c7c4; }
+
+.bulkbar {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  width: min(1180px, calc(100vw - 24px)); z-index: 45;
+  background: #fff; border: 1px solid #b9dfd7; border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(10, 35, 32, .22);
+  padding: 9px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.bulkhead { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.bulkhead #bulkCount { font-size: 13.5px; color: var(--teal-dark); white-space: nowrap; margin-right: 2px; }
+.bulkhead .btn { height: 28px; padding: 0 7px; font-size: 12px; }
+.bulkchips { flex: 1 1 260px; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.bulkchips::-webkit-scrollbar { display: none; }
+.bulkchips .chip { min-height: 30px; font-size: 12.5px; padding: 0 10px; flex: 0 0 auto; }
+.bulkapply { flex: 0 0 auto; height: 34px; font-size: 13px; padding: 0 14px; }
+body.bulkopen .wrap { padding-bottom: 110px; }
+body.bulkopen .toast { bottom: 86px; }
 
 .loading { text-align: center; padding: 18px; color: var(--muted); }
 .empty { text-align: center; color: var(--muted); padding: 44px 0; font-size: 14px; }
@@ -510,7 +531,18 @@ body.modalopen { overflow: hidden; }
   .modal { padding: 10px 8px; }
   .sheet { padding: 16px 14px; border-radius: 16px; max-height: calc(100dvh - 20px); }
   .form, .pinform { grid-template-columns: 1fr; }
-  .bulkbar { align-items: stretch; }
-  .bulkacts .btn { flex: 1 1 auto; }
+  .statsbar { padding: 4px 9px; margin: -3px 0 8px; font-size: 11px; line-height: 1.5; }
+  .bulkbar {
+    bottom: 10px; width: calc(100vw - 16px); padding: 8px 9px; gap: 6px; border-radius: 13px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .bulkhead { min-width: 0; gap: 2px; grid-row: 1; grid-column: 1; }
+  .bulkhead #bulkCount { font-size: 12.5px; }
+  .bulkhead .btn { height: 26px; padding: 0 6px; font-size: 11px; }
+  .bulkchips { grid-row: 2; grid-column: 1 / -1; flex: 0 0 auto; width: 100%; }
+  .bulkchips .chip { min-height: 28px; font-size: 12px; padding: 0 9px; }
+  .bulkapply { grid-row: 1; grid-column: 2; height: 32px; font-size: 12px; padding: 0 10px; }
+  body.bulkopen .wrap { padding-bottom: 140px; }
   .toast { bottom: 14px; font-size: 13px; }
+  body.bulkopen .toast { bottom: 110px; }
 }

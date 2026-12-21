@@ -7,7 +7,7 @@ var MKEY = 'mjt_month_v1';   // 마지막으로 보던 월
 
 var ST = {
   token: '', month: '', months: [], students: [], contacts: [], templates: [], settings: {}, logs: [], logMap: {},
-  filter: '전체', q: '', selected: {}, bulkIds: {}, editingTplNew: false, busy: false, seq: {}, aseq: {}, editName: '',
+  filter: '전체', q: '', selected: {}, bulkIds: {}, bulkBusy: false, editingTplNew: false, busy: false, seq: {}, aseq: {}, editName: '',
   sort: 'grade', dir: 'asc',     // v6 — 명단 정렬 (학년순 중·고등 구분 / 가나다순 · 오름·내림)
   loadSeq: 0, writeSeq: 0,       // v6 — 늦게 도착한 응답·동기화가 최신 화면/수정을 덮지 않게 하는 세대 번호
   allStudents: [], hiddenCount: 0,   // v7 — apiLoad 원본 학생 전체 · 진도관리앱 기준 휴원·퇴원으로 숨긴 인원
@@ -190,7 +190,7 @@ function applyData(r) {
   ST.settings = r.settings || {};
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
-  ST.selected = {}; ST.bulkIds = {}; ST.seq = {}; ST.aseq = {}; ST.editName = '';
+  ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.editName = '';
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
   cacheSet(r);
   el('monthSel').innerHTML = ST.months.map(function (m) {
@@ -505,11 +505,36 @@ function saveAmounts(name, next) {
 /** v11 — 맨 아래 중복 요약 문구(‘12월 · 전체 39명…’)는 헤더·필터 칩으로 옮기고,
  *  여기서는 꼭 필요한 경고(입금계좌 없음 · 휴원·퇴원 숨김)만 있을 때 작게 보여 줍니다. */
 function updateSummary() {
+  updateStatsBar();
   var warn = !String(ST.settings['입금계좌'] || '').trim() ? '<span class="warn">⚠️ 입금계좌가 비어 있어 문구에 계좌가 빠집니다 — ⚙️ 설정에서 입력하세요</span>' : '';
   var hid = ST.hiddenCount > 0 ? '<span class="hiddenhint" id="hiddenHint">⏸️ 휴원·퇴원 ' + ST.hiddenCount + '명 숨김</span>' : '';
   var html = [hid, warn].filter(function (x) { return !!x; }).join(' ');
   el('summary').innerHTML = html;
   el('summary').classList.toggle('hidden', !html);
+}
+
+/* ───────────────────────── v12 · 발송/미납 요약 바 (#statsBar) ───────────────────────── */
+/** 필터 박스 바로 아래의 얇은 요약 바 — 지금 화면에 보이는 학생들 기준으로
+ *  월·범위·인원, 총 청구액(합계 합), 보냄/미발송 인원, 미납 인원(미납액+바인더 합)을 보여 줍니다.
+ *  금액 변경·바인더 저장·보냄 체크·필터/검색/월 전환 때마다 updateSummary() 에서 즉시 다시 계산합니다. */
+function updateStatsBar() {
+  var box = el('statsBar');
+  if (!box) return;
+  if (!ST.month) { box.innerHTML = ''; box.classList.add('hidden'); return; }
+  var shown = MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
+  var s = MT.stats(shown, ST.logMap);
+  var scope = MT.rosterScopeLabel(ST.teacher, ST.school);
+  var filterName = (ST.filter === '전체') ? '전체' : MT.filterChipLabel(ST.filter);
+  var scopeText = MT.statsScope(ST.month, scope, filterName, s.count, ST.q);
+  var sep = '<span class="sbsep"> · </span>';
+  box.innerHTML =
+    '<span class="sb-scope" data-sb="scope">' + MT.esc(scopeText) + '</span>' + sep +
+    '<span class="sb-item" data-sb="total">총 청구 <b>' + MT.fmtWon(s.total) + '</b></span>' + sep +
+    '<span class="sb-item sb-sent" data-sb="sent">보냄 <b>' + s.sent + '명</b></span>' + sep +
+    '<span class="sb-item sb-unsent" data-sb="unsent">미발송 <b>' + s.unsent + '명</b></span>' + sep +
+    '<span class="sb-item sb-unpaid' + (s.unpaid > 0 ? ' on' : '') + '" data-sb="unpaid">미납 <b>' + s.unpaid + '명</b>(' + MT.fmtWon(s.unpaidSum) + ')</span>';
+  box.title = '총 청구 = 보이는 학생들의 합계(교육비+미납액+바인더) 합 · 미납 = 미납액 또는 바인더가 있는 학생(미납액+바인더 합)';
+  box.classList.remove('hidden');
 }
 
 function updateFilters() {
@@ -553,31 +578,72 @@ function rosterPrefsSave() {
   } catch (e) {}
 }
 
-/* ───────────────────────── 선택 · 일괄 공지 ───────────────────────── */
+/* ───────────────────────── 선택 · 일괄 공지 (v12 · 플로팅 #bulkBar) ───────────────────────── */
 function selNames() {
   return Object.keys(ST.selected).filter(function (k) { return ST.selected[k]; });
 }
+/** ‘전체 선택’ 범위 — 지금 목록에 보이는(반·학부·상태·검색 적용) 학생 이름 */
+function bulkListNames() {
+  return MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q, ST.contacts).map(function (s) { return s.name; });
+}
+/** 1명 이상 체크되면 화면 하단 플로팅 바(#bulkBar)를 띄우고, 선택 인원·전체 선택·공지 칩 상태를 맞춥니다 */
 function updateBulkBar() {
+  var bar = el('bulkBar');
+  if (!bar) return;
   var names = selNames();
-  el('bulkbar').classList.toggle('hidden', names.length === 0);
-  el('bulkCount').textContent = '선택 ' + names.length + '명';
+  var open = names.length > 0;
+  bar.classList.toggle('hidden', !open);
+  document.body.classList.toggle('bulkopen', open);
+  el('bulkCount').textContent = names.length + '명 선택됨';
+  var shown = bulkListNames();
+  var allOn = shown.length > 0 && shown.every(function (n) { return !!ST.selected[n]; });
+  el('bulkAll').disabled = ST.bulkBusy || !shown.length || allOn;
+  el('bulkAll').title = '지금 목록에 보이는 ' + shown.length + '명을 모두 선택';
+  el('bulkClear').disabled = ST.bulkBusy;
+  el('bulkApply').disabled = ST.bulkBusy;
+  el('bulkApply').textContent = ST.bulkBusy ? '적용하는 중…' : '공지 일괄 적용';
   el('bulkTpl').innerHTML = ST.templates.length ? ST.templates.map(function (t) {
     var on = !!ST.bulkIds[String(t.id)];
-    return '<button type="button" class="chip tplchip' + (on ? ' on' : '') + '" data-bulk="' + MT.esc(t.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(t.name) + '</button>';
-  }).join('') : '<span class="nohint">공지사항이 없습니다.</span>';
+    return '<button type="button" class="chip tplchip' + (on ? ' on' : '') + '" data-bulk="' + MT.esc(t.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(t.name) + (t.isDefault ? ' <i>기본</i>' : '') + '</button>';
+  }).join('') : '<span class="nohint">공지사항이 없습니다. ‘⚙️ 관리 → 📢 공지사항 관리’에서 추가하세요.</span>';
 }
-function bulkApply(mode) {
+/** 공지 일괄 적용 — 선택한 학생들의 noticeIds·문자 미리보기·캐시를 낙관적으로 먼저 바꾸고
+ *  서버 apiBatchNotice({ month, updates:[{student, noticeIds}] }) 를 호출합니다. 실패 시 롤백 + 에러 토스트. */
+function bulkNoticeApply() {
+  if (ST.bulkBusy) return;
   var names = selNames();
   if (!names.length) return;
-  var ids = Object.keys(ST.bulkIds);
+  var ids = MT.noticeSelection(ST.templates, Object.keys(ST.bulkIds));
   if (!ids.length) { toast('적용할 공지를 먼저 고르세요.', true); return; }
-  call('apiBulkSetNotice', [{ month: ST.month, students: names, noticeIds: ids, mode: mode }], function (r) {
-    (r.logs || []).forEach(function (l) { ST.logMap[l.student] = l; });
+  var prevLogs = {};
+  names.forEach(function (n) {
+    prevLogs[n] = ST.logMap[n] ? JSON.parse(JSON.stringify(ST.logMap[n])) : null;
+    var cur = ST.logMap[n];
+    if (cur) {
+      ST.logMap[n] = { month: cur.month || ST.month, student: n, noticeIds: ids.slice(), memo: cur.memo || '', status: cur.status || '미발송', sentAt: cur.sentAt || '' };
+    } else {
+      ST.logMap[n] = { month: ST.month, student: n, noticeIds: ids.slice(), memo: '', status: '미발송', sentAt: '' };
+    }
+    ST.seq[n] = (ST.seq[n] || 0) + 1;
+  });
+  ST.bulkBusy = true;
+  bumpWrite();
+  renderList(); updateFilters(); updateBulkBar(); cacheNow();
+  var updates = names.map(function (n) { return { student: n, noticeIds: ids }; });
+  call('apiBatchNotice', [{ month: ST.month, updates: updates }], function (r) {
+    ST.bulkBusy = false;
+    (r.logs || []).forEach(function (l) { if (l && l.student) ST.logMap[l.student] = l; });
     ST.selected = {}; ST.bulkIds = {};
     bumpWrite();
     renderList(); updateFilters(); updateBulkBar(); cacheNow();
-    toast(r.count + '명에게 공지를 ' + (mode === 'set' ? '설정했습니다.' : '추가했습니다.'));
-  }, function (r) { toast((r && r.message) || '일괄 적용에 실패했습니다.', true); });
+    toast((r.count || names.length) + '명의 공지를 일괄 변경했습니다.');
+  }, function (r) {
+    ST.bulkBusy = false;
+    names.forEach(function (n) { if (prevLogs[n]) ST.logMap[n] = prevLogs[n]; else delete ST.logMap[n]; });
+    bumpWrite();
+    renderList(); updateFilters(); updateBulkBar(); cacheNow();
+    toast((r && r.message) || '공지 일괄 변경에 실패했습니다.', true);
+  });
 }
 
 /* ───────────────────────── 발송기록 저장 ───────────────────────── */
@@ -1336,14 +1402,22 @@ function bindEvents() {
 
   el('bulkTpl').addEventListener('click', function (ev) {
     var t = ev.target.closest ? ev.target.closest('[data-bulk]') : null;
-    if (!t) return;
+    if (!t || ST.bulkBusy) return;
     var id = t.getAttribute('data-bulk');
     if (ST.bulkIds[id]) delete ST.bulkIds[id]; else ST.bulkIds[id] = true;
     updateBulkBar();
   });
-  el('bulkSet').addEventListener('click', function () { bulkApply('set'); });
-  el('bulkAdd').addEventListener('click', function () { bulkApply('add'); });
-  el('bulkClear').addEventListener('click', function () { ST.selected = {}; ST.bulkIds = {}; renderList(); updateBulkBar(); });
+  el('bulkApply').addEventListener('click', bulkNoticeApply);
+  // v12 — ‘전체 선택’ 은 지금 목록에 보이는 학생 모두를 체크, ‘선택 해제’ 는 선택·공지 고르기를 모두 비움
+  el('bulkAll').addEventListener('click', function () {
+    if (ST.bulkBusy) return;
+    bulkListNames().forEach(function (n) { ST.selected[n] = true; });
+    renderList(); updateBulkBar();
+  });
+  el('bulkClear').addEventListener('click', function () {
+    if (ST.bulkBusy) return;
+    ST.selected = {}; ST.bulkIds = {}; renderList(); updateBulkBar();
+  });
 
   el('list').addEventListener('click', function (ev) {
     var t = ev.target.closest ? ev.target.closest('[data-act]') : null;

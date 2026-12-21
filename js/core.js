@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v11';
+  MT.APPVER = 'v12';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -207,6 +207,45 @@
   MT.STATUS_FILTERS = ['전체', '미발송', '보냄', '미납 있음', '연락처 없음'];
   /** v11 — 상태 필터 칩에 보이는 짧은 이름 ('미납 있음' → '미납') — 저장·필터 값은 그대로 '미납 있음' */
   MT.filterChipLabel = function (name) { return name === '미납 있음' ? '미납' : String(name == null ? '' : name); };
+
+  /* ───── v12 · 발송/미납 요약 바 · 공지 일괄 변경 ───── */
+  /** 발송/미납 요약 바 집계 — 인자로 받은 학생 목록(지금 화면에 보이는 목록) 기준.
+   *  → { count: N, total: 총 청구(합계 합), sent: 보냄 N, unsent: 미발송 N, unpaid: 미납 있음 N, unpaidSum: 미납액+바인더 합 } */
+  MT.stats = function (students, logMap) {
+    var out = { count: 0, total: 0, sent: 0, unsent: 0, unpaid: 0, unpaidSum: 0 };
+    (students || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      out.count++;
+      var tot = (s.total != null && s.total !== '') ? Number(s.total) : MT.amountTotal(s.fee, s.unpaid, s.binder);
+      if (isFinite(tot)) out.total += tot;
+      if (MT.statusOf(logMap && logMap[s.name]) === '보냄') out.sent++; else out.unsent++;
+      if (MT.hasUnpaid(s)) {
+        out.unpaid++;
+        out.unpaidSum += (Number(s.unpaid) || 0) + (Number(s.binder) || 0);
+      }
+    });
+    return out;
+  };
+
+  /** 요약 바 범위 문구: '12월 · 전체 39명' / '12월 · 정현 반 · 🏫 고등부 · 미납 5명 · ‘이민’ 검색' */
+  MT.statsScope = function (month, scope, filterName, count, query) {
+    var parts = [];
+    if (month) parts.push(String(month));
+    if (scope) parts.push(String(scope));
+    parts.push(String(filterName || '전체') + ' ' + (Number(count) || 0) + '명');
+    var q = String(query == null ? '' : query).trim();
+    if (q) parts.push('‘' + q + '’ 검색');
+    return parts.join(' · ');
+  };
+
+  /** 일괄 공지 적용용 선택 공지 id 를 템플릿 순서로 정리 (지금 있는 템플릿만) */
+  MT.noticeSelection = function (templates, picked) {
+    var set = {};
+    MT.parseIds(picked).forEach(function (id) { set[id] = true; });
+    var out = [];
+    (templates || []).forEach(function (t) { if (t && set[String(t.id)]) out.push(String(t.id)); });
+    return out;
+  };
 
   /** 연락처 탭 [{name, phone}] → { 이름: '01012345678' (숫자만) } 맵 (번호가 빈 학생은 빈 문자열) */
   MT.contactPhoneMap = function (contacts) {
