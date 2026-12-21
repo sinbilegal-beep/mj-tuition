@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=12">
+<link rel="stylesheet" href="css/app.css?v=13">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v12</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v13</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -32,7 +32,7 @@
       <div class="brand">
         <div class="logo">₩</div>
         <div class="title">엠앤제이 교육비 문자</div>
-        <span class="ver" id="hdrVer">v12</span>
+        <span class="ver" id="hdrVer">v13</span>
         <div class="hmeta"><span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
       </div>
       <div class="topbtns">
@@ -202,7 +202,34 @@
   </div>
 </div>
 
-<script src="js/core.js?v=12"></script>
-<script src="js/app.js?v=12"></script>
+<!-- ───────── 👨‍👩‍👧 형제·자매에게 보내기 (같은 연락처 · 따로/함께 선택) ───────── -->
+<div id="sibModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sibTitle">
+  <div class="sheet sibsheet">
+    <div class="mhead"><h2 id="sibTitle">👨‍👩‍👧 형제·자매에게 보내기</h2><button class="x" type="button" data-close="sibModal" aria-label="닫기">✕</button></div>
+    <p class="mdesc" id="sibDesc">-</p>
+    <div id="sibStat" class="sibstat"></div>
+
+    <section class="sibsec">
+      <h3 class="sh3">📄 따로 보내기</h3>
+      <p class="shint" id="sibSingleHint"></p>
+      <a id="sibSingleGo" class="btn sibbtn" href="#">📄 <span id="sibSingleLabel">학생</span>만 따로 보내기</a>
+      <details class="sibpv">
+        <summary>단독 문자 미리보기 <span class="pvlen" id="sibSingleLen"></span></summary>
+        <pre id="sibSinglePv" class="pvtext sibgpv"></pre>
+      </details>
+    </section>
+
+    <section class="sibsec sibsec-group">
+      <h3 class="sh3">👨‍👩‍👧 함께 묶어 보내기</h3>
+      <p class="shint" id="sibGroupHint"></p>
+      <div class="pvhead"><span>합본 문자 미리보기</span><span class="pvlen" id="sibGroupLen"></span></div>
+      <pre id="sibGroupPv" class="pvtext sibgpv"></pre>
+      <a id="sibGroupGo" class="btn primary sibbtn" href="#">👨‍👩‍👧 함께 묶어 보내기 (<span id="sibGroupNames"></span>)</a>
+    </section>
+  </div>
+</div>
+
+<script src="js/core.js?v=13"></script>
+<script src="js/app.js?v=13"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v12';
+  MT.APPVER = 'v13';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -245,6 +245,145 @@
     var out = [];
     (templates || []).forEach(function (t) { if (t && set[String(t.id)]) out.push(String(t.id)); });
     return out;
+  };
+
+  /* ───── v13 · 형제·자매 묶어 보내기 (같은 연락처) ───── */
+  /** 형제·자매 그룹: 연락처에서 숫자만 뽑은 번호가 비어 있지 않고, 넘긴 학생 목록(현재 월 활성 명단)에서
+   *  같은 번호를 쓰는 학생이 2명 이상인 경우 묶습니다.
+   *  → { groups: [{ phone, names }], byName: { 이름: [본인 포함 형제 전원(명단 순서)] } } */
+  MT.siblingGroups = function (students, contacts) {
+    var phones = MT.contactPhoneMap(contacts);
+    var order = [], map = {};
+    (students || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      var name = String(s.name).trim();
+      var ph = phones[name] || '';
+      if (!ph) return;
+      if (!map[ph]) { map[ph] = []; order.push(ph); }
+      if (map[ph].indexOf(name) < 0) map[ph].push(name);
+    });
+    var groups = [], byName = {};
+    order.forEach(function (ph) {
+      var names = map[ph];
+      if (names.length < 2) return;
+      groups.push({ phone: ph, names: names.slice() });
+      names.forEach(function (n) { byName[n] = names.slice(); });
+    });
+    return { groups: groups, byName: byName };
+  };
+
+  /** 이 학생과 같은 번호로 묶인 형제·자매 이름 (본인 제외 · 명단 순서). 없으면 [] */
+  MT.siblingOthers = function (name, students, contacts) {
+    var names = MT.siblingGroups(students, contacts).byName[name];
+    if (!names || names.length < 2) return [];
+    return names.filter(function (n) { return n !== name; });
+  };
+
+  /** 형제·자매 배지 글자: '형제: (다른 형제 이름)' (여러 명이면 '형제: 이름1, 이름2') — 형제 없으면 '' */
+  MT.siblingBadge = function (name, students, contacts) {
+    var others = MT.siblingOthers(name, students, contacts);
+    return others.length ? ('형제: ' + others.join(', ')) : '';
+  };
+
+  /** 묶인 학생들의 선택 공지 합집합 (중복 제거 · 템플릿 순서) — 모두 비어 있으면 기본 공지 */
+  MT.groupNoticeIds = function (names, logMap, templates) {
+    var set = {}, any = false;
+    (names || []).forEach(function (n) {
+      MT.resolveNoticeIds(n, logMap, templates).forEach(function (id) { set[id] = true; any = true; });
+    });
+    if (!any) MT.defaultNoticeIds(templates).forEach(function (id) { set[id] = true; });
+    var out = [];
+    (templates || []).forEach(function (t) {
+      var id = String(t.id);
+      if (set[id] && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  };
+
+  /**
+   * 여러 학생 합본 문자 문구 (v13).
+   *   o = { settings, month, students: [학생...], templates: [선택 공지 템플릿...] }
+   *   형식:
+   *     {학생1}, {학생2} 학생의 교육비 및 공지사항입니다.
+   *
+   *     ▶ {학생1}
+   *     교육비: 500,000원
+   *     미납: 0원
+   *     바인더: 0원
+   *
+   *     ▶ {학생2}
+   *     ...
+   *
+   *     ---
+   *     ✔ 총 합계: 980,000원
+   *
+   *     ===== 공지사항 =====
+   *     (선택 공지 내용)
+   *
+   *     입금계좌: ...
+   *     납부기한: ...
+   *
+   *     (마무리 인사말)
+   */
+  MT.buildGroupMessage = function (o) {
+    o = o || {};
+    var st = o.settings || {};
+    var stus = o.students || [];
+    var names = stus.map(function (s) { return String(s && s.name || ''); }).filter(Boolean);
+    var lines = [];
+    lines.push(names.join(', ') + ' 학생의 교육비 및 공지사항입니다.');
+    lines.push('');
+    var total = 0;
+    stus.forEach(function (stu, i) {
+      if (i > 0) lines.push('');
+      var t = (stu.total != null && stu.total !== '') ? Number(stu.total) : MT.amountTotal(stu.fee, stu.unpaid, stu.binder);
+      if (isFinite(t)) total += t;
+      lines.push('▶ ' + String(stu.name || ''));
+      lines.push('교육비: ' + MT.fmtWon(stu.fee));
+      lines.push('미납: ' + MT.fmtWon(stu.unpaid));
+      lines.push('바인더: ' + MT.fmtWon(stu.binder));
+    });
+    lines.push('');
+    lines.push('---');
+    lines.push('✔ 총 합계: ' + MT.fmtWon(total));
+    var contents = [];
+    (o.templates || []).forEach(function (t) {
+      var c = String(t && t.content != null ? t.content : '').trim();
+      if (c) contents.push(c);
+    });
+    if (contents.length) {
+      lines.push('');
+      lines.push('===== 공지사항 =====');
+      lines.push(contents.join('\n\n'));
+    }
+    var bank = String(st['입금계좌'] || '').trim();
+    var holder = String(st['예금주'] || '').trim();
+    var due = String(st['납부기한문구'] || '').trim();
+    if (bank || due) {
+      lines.push('');
+      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (due) lines.push('납부기한: ' + due);
+    }
+    var greetRaw = st['마무리인사말'];
+    if (greetRaw === undefined || greetRaw === null) greetRaw = MT.DEFAULT_GREETING;
+    var greeting = String(greetRaw).trim();
+    if (greeting) {
+      lines.push('');
+      lines.push(greeting);
+    }
+    return lines.join('\n');
+  };
+
+  /** ctx = { settings, month, templates, logMap, students } → names 학생들의 합본 문구 (공지 합집합) */
+  MT.groupMessageFor = function (names, ctx) {
+    ctx = ctx || {};
+    var byName = {};
+    (ctx.students || []).forEach(function (s) { if (s && s.name) byName[s.name] = s; });
+    var list = [];
+    (names || []).forEach(function (n) { if (byName[n]) list.push(byName[n]); });
+    var ids = MT.groupNoticeIds(names, ctx.logMap, ctx.templates);
+    var sel = (ctx.templates || []).filter(function (t) { return ids.indexOf(String(t.id)) >= 0; });
+    return MT.buildGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: sel });
   };
 
   /** 연락처 탭 [{name, phone}] → { 이름: '01012345678' (숫자만) } 맵 (번호가 빈 학생은 빈 문자열) */

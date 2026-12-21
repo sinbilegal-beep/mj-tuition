@@ -14,6 +14,7 @@ var ST = {
   teacher: '', school: '',           // v9 — 선생님 반 필터('' | '정현' | '민지애') · 학부 필터('' | 'high' | 'middle')
   roster: { tab: 'current', q: '' }, // v9 — 👥 명단 관리 모달 상태
   binder: { q: '', sel: {}, busy: false },   // v10 — 📒 바인더 관리 모달 상태 (검색어 · 학생별 목표 바인더 금액 · 저장 중)
+  sib: { name: '', names: [], unionIds: [] },   // v13 — 👨‍👩‍👧 형제·자매 선택 모달 상태 (누른 학생 · 묶인 이름 · 공지 합집합)
   addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
   imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false }   // v7 — 진도관리앱에서 불러오기 상태
 };
@@ -215,7 +216,7 @@ function phoneOf(name) {
   return '';
 }
 function ctx() {
-  return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts };
+  return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts, students: ST.students };
 }
 function shortTime(s) { return String(s || '').length >= 16 ? String(s).slice(5) : String(s || ''); }
 
@@ -286,7 +287,7 @@ function cardHtml(s) {
   return '<article class="card' + (sent ? ' sent' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
     '<div class="chead">' +
       '<label class="cbx" title="여러 명 선택(일괄 공지)"><input type="checkbox" data-act="sel" data-name="' + MT.esc(name) + '"' + (ST.selected[name] ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 선택"></label>' +
-      '<div class="who"><span class="nm">' + MT.esc(name) + '</span>' + gradeBadgeHtml(s) + teacherBadgeHtml(s) + '</div>' +
+      '<div class="who"><span class="nm">' + MT.esc(name) + '</span>' + gradeBadgeHtml(s) + teacherBadgeHtml(s) + sibBadgeHtml(s) + '</div>' +
       '<div class="badges">' + badgesHtml(s, name) + '</div>' +
     '</div>' +
     '<div class="feeswrap">' +
@@ -367,6 +368,28 @@ function teacherBadgeHtml(s) {
   if (!t) return '';
   var cls = t === '정현' ? ' jung' : (t === '민지애' ? ' min' : '');
   return '<span class="teacherbadge' + cls + '" data-teacher="' + MT.esc(t) + '">' + MT.esc(t) + '</span>';
+}
+/** v13 — 같은 번호로 묶인 형제·자매가 있으면 이름 옆 작은 배지: '👨‍👩‍👧 형제: (다른 형제 이름)' */
+function sibBadgeHtml(s) {
+  if (!s || !s.name) return '';
+  var text = MT.siblingBadge(s.name, ST.students, ST.contacts);
+  if (!text) return '';
+  var others = MT.siblingOthers(s.name, ST.students, ST.contacts);
+  return '<span class="sibbadge" data-sib="' + MT.esc(others.join(',')) + '" title="같은 연락처로 묶인 형제·자매: ' + MT.esc([s.name].concat(others).join(', ')) + '">👨‍👩‍👧 ' + MT.esc(text) + '</span>';
+}
+/** 연락처 저장으로 형제·자매 관계가 바뀌었을 수 있을 때 — 모든 카드의 배지만 다시 맞춤 */
+function refreshSibBadges() {
+  var cards = el('list').querySelectorAll('.card');
+  for (var i = 0; i < cards.length; i++) {
+    var card = cards[i];
+    var who = card.querySelector('.who');
+    if (!who) continue;
+    var old = who.querySelector('.sibbadge');
+    if (old) old.remove();
+    var s = studentByName(card.getAttribute('data-name'));
+    var html = s ? sibBadgeHtml(s) : '';
+    if (html) who.insertAdjacentHTML('beforeend', html);
+  }
 }
 
 function cardEl(name) {
@@ -687,12 +710,14 @@ function saveLog(name, patch, done) {
 
 /* ───────────────────────── v10 · 📱 문자 보내기 자동 '보냄' ───────────────────────── */
 /** 📱 문자 보내기 클릭 순간 — 아직 미발송이면 낙관적으로 '보냄' 체크를 켜고 apiMarkSent 로 저장합니다.
- *  실수로 눌렀을 때는 기존 보냄/미발송 토글 버튼(act=toggle)으로 되돌릴 수 있습니다. */
-function markSent(name) {
+ *  실수로 눌렀을 때는 기존 보냄/미발송 토글 버튼(act=toggle)으로 되돌릴 수 있습니다.
+ *  v13 — idsOverride: 형제·자매 합본을 보낸 경우 공지 합집합 id 로 저장합니다. */
+function markSent(name, idsOverride) {
   var cur = ST.logMap[name];
+  var override = (idsOverride != null) ? MT.parseIds(idsOverride) : null;
   var log = cur
-    ? { month: ST.month, student: name, noticeIds: MT.parseIds(cur.noticeIds), memo: cur.memo || '', status: '보냄', sentAt: cur.sentAt || '' }
-    : { month: ST.month, student: name, noticeIds: MT.resolveNoticeIds(name, ST.logMap, ST.templates), memo: '', status: '보냄', sentAt: '' };
+    ? { month: ST.month, student: name, noticeIds: (override || MT.parseIds(cur.noticeIds)), memo: cur.memo || '', status: '보냄', sentAt: cur.sentAt || '' }
+    : { month: ST.month, student: name, noticeIds: (override || MT.resolveNoticeIds(name, ST.logMap, ST.templates)), memo: '', status: '보냄', sentAt: '' };
   var prev = cur ? JSON.parse(JSON.stringify(cur)) : null;
   ST.logMap[name] = log;
   ST.seq[name] = (ST.seq[name] || 0) + 1;
@@ -740,10 +765,84 @@ function savePhone(name) {
     bumpWrite();
     // v10 — 연락처를 저장하면 '연락처 없음' 칩 건수도 바로 갱신, 그 필터 중이면 번호가 생긴 카드를 목록에서 즉시 뺍니다
     updateFilters();
-    if (ST.filter === '연락처 없음') renderList(); else paintCard(name);
+    if (ST.filter === '연락처 없음') renderList(); else { paintCard(name); refreshSibBadges(); }   // v13 — 번호 저장으로 형제·자매가 생기거나 없어질 수 있어 배지도 다시 맞춤
     updateSummary(); cacheNow();
     toast(r.contact.phone ? '연락처를 저장했습니다.' : '연락처를 비웠습니다.');
   }, function (r) { toast((r && r.message) || '연락처를 저장하지 못했습니다.', true); });
+}
+
+/* ───────────────────────── v13 · 👨‍👩‍👧 형제·자매 묶어 보내기 ───────────────────────── */
+/** 문자 앱이 본문을 일부 잘라 열어도 전체 문구를 붙여넣을 수 있게 클립보드에 조용히 백업 (실패는 무시 · sms: 이동을 막지 않음) */
+function smsClipboardBackup(text) {
+  try {
+    if (text && navigator.clipboard && navigator.clipboard.writeText) {
+      var p = navigator.clipboard.writeText(text);
+      if (p && p.catch) p.catch(function () {});
+    }
+  } catch (e) {}
+}
+function sibStatusHtml(names) {
+  return names.map(function (n) {
+    var sent = MT.statusOf(ST.logMap[n]) === '보냄';
+    return '<span class="sibstatitem' + (sent ? ' sent' : '') + '">' + MT.esc(n) + ' <b>' + (sent ? '보냄 ✅' : '미발송') + '</b></span>';
+  }).join('');
+}
+/** 같은 연락처로 묶인 형제·자매 학생의 📱 문자 보내기 — 바로 보내지 않고 선택 모달(#sibModal)을 띄웁니다.
+ *  · 📄 {학생}만 따로 보내기: 단독 문구로 sms: 열기 + 그 학생만 보냄 표시
+ *  · 👨‍👩‍👧 함께 묶어 보내기 ({형제 전원}): 합본 문구 미리보기 · sms: 열기 + 미발송 형제만 보냄 표시 */
+function openSibModal(name) {
+  var names = (MT.siblingGroups(ST.students, ST.contacts).byName[name] || []).slice();
+  if (names.length < 2) return;
+  var stu = studentByName(name);
+  if (!stu) return;
+  var phone = phoneOf(name);
+  if (!MT.digits(phone)) { toast('연락처를 먼저 입력해 주세요.', true); return; }
+  var singleMsg = MT.messageFor(stu, ctx());
+  var groupMsg = MT.groupMessageFor(names, ctx());
+  var unionIds = MT.groupNoticeIds(names, ST.logMap, ST.templates);
+  ST.sib = { name: name, names: names, unionIds: unionIds };
+  el('sibDesc').innerHTML = '같은 연락처(<b>' + MT.esc(phone) + '</b>)로 묶인 형제·자매입니다. 따로 보낼지, 한 통으로 함께 보낼지 골라 주세요.';
+  el('sibStat').innerHTML = sibStatusHtml(names);
+  el('sibSingleLabel').textContent = name;
+  el('sibSingleGo').setAttribute('href', MT.smsHref(phone, singleMsg, MT.isIOS(navigator.userAgent)));
+  el('sibSinglePv').textContent = singleMsg;
+  el('sibSingleLen').textContent = MT.byteLen(singleMsg) + '자 · ' + MT.smsKind(singleMsg);
+  el('sibSingleHint').textContent = '이 학생 한 명에게만 보냅니다. 보내면 ' + name + ' 학생만 보냄으로 표시됩니다.';
+  el('sibGroupNames').textContent = names.join(', ');
+  el('sibGroupPv').textContent = groupMsg;
+  el('sibGroupLen').textContent = MT.byteLen(groupMsg) + '자 · ' + MT.smsKind(groupMsg);
+  el('sibGroupGo').setAttribute('href', MT.smsHref(phone, groupMsg, MT.isIOS(navigator.userAgent)));
+  var unsent = names.filter(function (n) { return MT.statusOf(ST.logMap[n]) !== '보냄'; });
+  var sentNames = names.filter(function (n) { return MT.statusOf(ST.logMap[n]) === '보냄'; });
+  if (unsent.length === names.length) {
+    el('sibGroupHint').textContent = '형제·자매 ' + names.length + '명에게 한 통으로 보냅니다. 보내면 ' + names.length + '명 모두 보냄으로 표시됩니다.';
+  } else if (!unsent.length) {
+    el('sibGroupHint').textContent = '이미 모두 보냄으로 표시되어 있습니다. 문자는 다시 보낼 수 있고 보냄 표시는 그대로 둡니다.';
+  } else {
+    el('sibGroupHint').textContent = '이미 보냄: ' + sentNames.join(', ') + ' — 그대로 두고, 미발송 ' + unsent.length + '명(' + unsent.join(', ') + ')만 보냄으로 표시합니다.';
+  }
+  showModal('sibModal');
+}
+/** 선택 모달 — 📄 {학생}만 따로 보내기: 단독 문구로 이동하고 그 학생만 보냄 */
+function sibSendSingle() {
+  var name = ST.sib.name;
+  var stu = name ? studentByName(name) : null;
+  if (!stu) return;
+  smsClipboardBackup(MT.messageFor(stu, ctx()));
+  if (MT.statusOf(ST.logMap[name]) !== '보냄') markSent(name);
+  hideModal('sibModal');
+}
+/** 선택 모달 — 👨‍👩‍👧 함께 묶어 보내기: 합본 문구로 이동하고 미발송 형제만 공지 합집합 id 로 보냄 표시 */
+function sibSendGroup() {
+  var names = (ST.sib.names || []).slice();
+  if (!names.length) return;
+  var msg = MT.groupMessageFor(names, ctx());
+  var ids = MT.groupNoticeIds(names, ST.logMap, ST.templates);
+  smsClipboardBackup(msg);
+  names.forEach(function (n) {
+    if (MT.statusOf(ST.logMap[n]) !== '보냄') markSent(n, ids);
+  });
+  hideModal('sibModal');
 }
 
 /* ───────────────────────── 문자 보내기 · 복사 · CSV ───────────────────────── */
@@ -1468,14 +1567,15 @@ function bindEvents() {
     if (act === 'sms') {
       var phone = phoneOf(name);
       if (!MT.digits(phone)) { ev.preventDefault(); toast('연락처를 먼저 입력해 주세요.', true); return; }
+      // v13 — 같은 번호로 묶인 형제·자매가 있으면 바로 보내지 않고 선택 모달(따로/함께)을 띄웁니다
+      if (MT.siblingOthers(name, ST.students, ST.contacts).length) {
+        ev.preventDefault();
+        openSibModal(name);
+        return;
+      }
       // 문자 앱이 본문을 일부 잘라 열어도 전체 문구를 붙여넣을 수 있게 클립보드에 조용히 백업 (실패는 무시 · sms: 이동을 막지 않음)
-      try {
-        var sSms = studentByName(name);
-        if (sSms && navigator.clipboard && navigator.clipboard.writeText) {
-          var pSms = navigator.clipboard.writeText(MT.messageFor(sSms, ctx()));
-          if (pSms && pSms.catch) pSms.catch(function () {});
-        }
-      } catch (e) {}
+      var sSms = studentByName(name);
+      if (sSms) smsClipboardBackup(MT.messageFor(sSms, ctx()));
       // v10 — 문자 보내기를 누르면 자동으로 '보냄' 체크 (아직 미발송인 경우만 · 이미 보냈으면 다시 저장하지 않음)
       if (MT.statusOf(ST.logMap[name]) !== '보냄') markSent(name);
       return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
@@ -1535,18 +1635,22 @@ function bindEvents() {
   });
 
   // 모달 공통: 닫기 버튼 · 바깥 클릭 · Esc
-  ['tplModal', 'setModal'].forEach(function (id) {
+  ['tplModal', 'setModal', 'sibModal'].forEach(function (id) {
     el(id).addEventListener('click', function (ev) {
       if (ev.target === el(id)) { hideModal(id); return; }
       var c = ev.target.closest ? ev.target.closest('[data-close]') : null;
       if (c) hideModal(id);
     });
   });
+  // v13 — 형제·자매 선택 모달의 두 선택지 (링크 기본 동작으로 sms: 앱이 열림)
+  el('sibSingleGo').addEventListener('click', sibSendSingle);
+  el('sibGroupGo').addEventListener('click', sibSendGroup);
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       if (el('adminMenu') && !el('adminMenu').classList.contains('hidden')) closeAdminMenu();
       if (!el('tplModal').classList.contains('hidden')) hideModal('tplModal');
       if (!el('setModal').classList.contains('hidden')) hideModal('setModal');
+      if (!el('sibModal').classList.contains('hidden')) hideModal('sibModal');
       if (!el('rosterModal').classList.contains('hidden')) hideModal('rosterModal');
       if (!el('binderModal').classList.contains('hidden') && !ST.binder.busy) hideModal('binderModal');
     }

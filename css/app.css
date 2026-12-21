@@ -207,6 +207,39 @@ body.modalopen { overflow: hidden; }
 body.bulkopen .wrap { padding-bottom: 110px; }
 body.bulkopen .toast { bottom: 86px; }
 
+/* ───────── v13 · 형제·자매 배지 · 묶어 보내기 선택 모달 ───────── */
+.sibbadge {
+  display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 6px;
+  font-size: 11.5px; font-weight: 800; letter-spacing: -.1px; white-space: nowrap;
+  background: #f1ecfb; color: #5b3d8a; border: 1px solid #d9cdf1;
+}
+.sibsheet { width: min(560px, 100%); }
+.sibstat { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.sibstatitem {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #5f7471;
+  background: #eef3f2; border-radius: 999px; padding: 3px 9px; white-space: nowrap;
+}
+.sibstatitem b { font-weight: 800; color: var(--ink); }
+.sibstatitem.sent { background: var(--green-soft); color: var(--green); }
+.sibstatitem.sent b { color: var(--green); }
+.sibsec { border: 1px solid var(--line); border-radius: 14px; padding: 11px 12px; background: #fbfdfc; }
+.sibsec + .sibsec { margin-top: 10px; }
+.sibsec-group { background: #f5fbf9; border-color: #c9e4dd; }
+.sh3 { font-size: 14px; margin: 0 0 5px; color: var(--teal-dark); }
+.shint { font-size: 12px; color: var(--muted); margin: 0 0 8px; line-height: 1.5; }
+.sibbtn { width: 100%; height: 42px; font-size: 14px; font-weight: 800; }
+.sibpv { margin: 8px 0 0; }
+.sibpv summary { cursor: pointer; font-size: 12px; color: var(--teal-dark); font-weight: 700; padding: 4px 0; }
+.sibpv .pvlen { margin-left: 6px; }
+.sibgpv {
+  max-height: 190px; overflow: auto; -webkit-mask-image: none; mask-image: none;
+  border: 1px solid var(--line); border-radius: 9px; background: #fff; margin-top: 6px;
+}
+.sibpv .sibgpv { max-height: 150px; }
+.sibsec-group .pvhead { border: 1px solid var(--line); border-radius: 9px 9px 0 0; margin-top: 6px; }
+.sibsec-group .pvhead + .sibgpv { margin-top: 0; border-top: 0; border-radius: 0 0 9px 9px; }
+.sibsec-group .sibbtn { margin-top: 8px; }
+
 .loading { text-align: center; padding: 18px; color: var(--muted); }
 .empty { text-align: center; color: var(--muted); padding: 44px 0; font-size: 14px; }
 
@@ -545,4 +578,10 @@ body.bulkopen .toast { bottom: 86px; }
   body.bulkopen .wrap { padding-bottom: 140px; }
   .toast { bottom: 14px; font-size: 13px; }
   body.bulkopen .toast { bottom: 110px; }
+  .sibsheet { padding: 14px 12px; }
+  .sibstatitem { font-size: 11px; padding: 3px 8px; }
+  .sibsec { padding: 10px 10px; }
+  .sibbtn { height: 40px; font-size: 13px; }
+  .sibgpv { max-height: 168px; }
+  .sibpv .sibgpv { max-height: 130px; }
 }
