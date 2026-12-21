@@ -1,16 +1,16 @@
-/* 엠앤제이 교육비 문자 서비스 워커 (v14)
+/* 엠앤제이 교육비 문자 서비스 워커 (v15)
  * 화면 껍데기(HTML·CSS·JS·아이콘)만 캐시합니다. 데이터 API(script.google.com)는 캐시하지 않습니다.
  * v8 — 네트워크 우선(network-first): 온라인이면 HTML·CSS·JS 는 HTTP 캐시를 거치지 않고
  *      서버의 최신본을 먼저 받아 캐시도 갱신하고, 오프라인일 때만 캐시로 폴백합니다.
  *      아이콘·매니페스트 같은 정적 에셋은 캐시 우선입니다.
- *      ?v=14 버전 쿼리를 그대로 캐시 키로 구분합니다. */
-var CACHE_NAME = 'mjt-shell-v14';
+ *      ?v=15 버전 쿼리를 그대로 캐시 키로 구분합니다. */
+var CACHE_NAME = 'mjt-shell-v15';
 var SHELL = [
   './',
   'index.html',
-  'css/app.css?v=14',
-  'js/core.js?v=14',
-  'js/app.js?v=14',
+  'css/app.css?v=15',
+  'js/core.js?v=15',
+  'js/app.js?v=15',
   'manifest.json',
   'icons/icon-192.png',
   'icons/icon-512.png'

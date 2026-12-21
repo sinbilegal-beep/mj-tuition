@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v14';
+  MT.APPVER = 'v15';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -227,11 +227,13 @@
     return out;
   };
 
-  /** 요약 바 범위 문구: '12월 · 전체 39명' / '12월 · 정현 반 · 🏫 고등부 · 미납 5명 · ‘이민’ 검색' */
-  MT.statsScope = function (month, scope, filterName, count, query) {
+  /** 요약 바 범위 문구: '12월 · 전체 39명' / '12월 · 정현 반 · 🏫 고등부 · 미납 5명 · ‘이민’ 검색'
+   *  v15 — remind=true(🔔 리마인드 모드)면 월·범위 뒤에 '🔔 리마인드 모드' 를 붙입니다 */
+  MT.statsScope = function (month, scope, filterName, count, query, remind) {
     var parts = [];
     if (month) parts.push(String(month));
     if (scope) parts.push(String(scope));
+    if (remind) parts.push('🔔 리마인드 모드');
     parts.push(String(filterName || '전체') + ' ' + (Number(count) || 0) + '명');
     var q = String(query == null ? '' : query).trim();
     if (q) parts.push('‘' + q + '’ 검색');
@@ -374,16 +376,129 @@
     return lines.join('\n');
   };
 
-  /** ctx = { settings, month, templates, logMap, students } → names 학생들의 합본 문구 (공지 합집합) */
+  /** ctx = { settings, month, templates, logMap, students, remind? } → names 학생들의 합본 문구 (공지 합집합)
+   *  v15 — ctx.remind=true(🔔 리마인드 모드)면 미납 재안내(리마인드) 합본 문구를 돌려줍니다 */
   MT.groupMessageFor = function (names, ctx) {
     ctx = ctx || {};
     var byName = {};
     (ctx.students || []).forEach(function (s) { if (s && s.name) byName[s.name] = s; });
     var list = [];
     (names || []).forEach(function (n) { if (byName[n]) list.push(byName[n]); });
+    if (ctx.remind) return MT.buildReminderGroupMessage({ settings: ctx.settings, month: ctx.month, students: list });
     var ids = MT.groupNoticeIds(names, ctx.logMap, ctx.templates);
     var sel = (ctx.templates || []).filter(function (t) { return ids.indexOf(String(t.id)) >= 0; });
     return MT.buildGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: sel });
+  };
+
+  /* ───── v15 · 💰 입금완료 체크 · 🔔 미납자 리마인드 문자 모드 ───── */
+  /** 학생의 입금완료 체크 여부 — 서버 apiLoad 의 paid(true/false). 값이 없으면 미입금(false) */
+  MT.isPaid = function (s) {
+    if (!s) return false;
+    var p = s.paid;
+    return p === true || p === 'Y' || p === 'y' || p === 'true' || p === 1 || p === '1';
+  };
+  /** 입금완료 체크가 안 된 학생만 추림 (🔔 리마인드 모드) — 순서 유지 */
+  MT.filterNotPaid = function (students) {
+    return (students || []).filter(function (s) { return s && s.name && !MT.isPaid(s); });
+  };
+  /** 입금완료 집계 → { paid: N, notPaid: N } */
+  MT.paidCounts = function (students) {
+    var out = { paid: 0, notPaid: 0 };
+    (students || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      if (MT.isPaid(s)) out.paid++; else out.notPaid++;
+    });
+    return out;
+  };
+  /** 표시용 학원명 — 설정의 학원명에서 옛 괄호 약어 표기를 뺍니다. 비면 엠앤제이수학학원 */
+  MT.academyName = function (settings) {
+    var raw = String((settings && settings['학원명'] != null) ? settings['학원명'] : '').trim();
+    var cleaned = raw.replace(/\(\s*M\s*&\s*J\s*\)/ig, '').replace(/\s+/g, ' ').trim();
+    return cleaned || MT.DEFAULT_ACADEMY;
+  };
+  /** 리마인드 문자 고정 문구 (v15) — 정중하고 단호한 합니다체 · 이모지·느낌표 없음 */
+  MT.REMINDER_GUIDE = '교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 아래 계좌로 입금 부탁드립니다.';
+  MT.REMINDER_GUIDE_NOBANK = '교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 입금 부탁드립니다.';
+  MT.REMINDER_CLOSING = '이미 입금하신 경우 이 메시지는 양해 부탁드립니다. 감사합니다.';
+
+  /**
+   * 🔔 미납자 재안내(리마인드) 문자 문구 (v15).
+   *   o = { settings:{학원명,입금계좌,예금주}, month:'12월', student:{name,fee,unpaid,binder,total} }
+   *   [{학원명}] {이름} 학생 {N월} 교육비 납부 안내드립니다.  (학원명은 academyName — 엠앤제이수학학원)
+   *
+   *   ▶ 교육비: 500,000원
+   *   ▶ 미납: 0원
+   *   ▶ 바인더: 0원
+   *   --------------------
+   *   ✔ 합계: 500,000원
+   *
+   *   교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 아래 계좌로 입금 부탁드립니다.
+   *
+   *   입금계좌: ... (예금주: ...)
+   *
+   *   이미 입금하신 경우 이 메시지는 양해 부탁드립니다. 감사합니다.
+   *   · 공지사항·학생별 메모·설정의 마무리 인사말은 넣지 않습니다.
+   */
+  MT.buildReminderMessage = function (o) {
+    o = o || {};
+    var st = o.settings || {};
+    var stu = o.student || {};
+    var month = String(o.month == null ? '' : o.month).trim();
+    var bank = String(st['입금계좌'] || '').trim();
+    var holder = String(st['예금주'] || '').trim();
+    var lines = [];
+    lines.push('[' + MT.academyName(st) + '] ' + String(stu.name || '') + ' 학생 ' + (month || '이번 달') + ' 교육비 납부 안내드립니다.');
+    lines.push('');
+    lines.push('▶ 교육비: ' + MT.fmtWon(stu.fee));
+    lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
+    lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
+    lines.push('--------------------');
+    lines.push('✔ 합계: ' + MT.fmtWon(stu.total));
+    lines.push('');
+    lines.push(bank ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOBANK);
+    if (bank) {
+      lines.push('');
+      lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+    }
+    lines.push('');
+    lines.push(MT.REMINDER_CLOSING);
+    return lines.join('\n');
+  };
+
+  /** 🔔 리마인드 모드의 형제·자매 합본 문자 문구 (v15) — buildGroupMessage 와 같은 모양에 리마인드 문구 */
+  MT.buildReminderGroupMessage = function (o) {
+    o = o || {};
+    var st = o.settings || {};
+    var stus = o.students || [];
+    var names = stus.map(function (s) { return String(s && s.name || ''); }).filter(Boolean);
+    var month = String(o.month == null ? '' : o.month).trim();
+    var bank = String(st['입금계좌'] || '').trim();
+    var holder = String(st['예금주'] || '').trim();
+    var lines = [];
+    lines.push('[' + MT.academyName(st) + '] ' + names.join(', ') + ' 학생 ' + (month || '이번 달') + ' 교육비 납부 안내드립니다.');
+    lines.push('');
+    var total = 0;
+    stus.forEach(function (stu, i) {
+      if (i > 0) lines.push('');
+      var t = (stu.total != null && stu.total !== '') ? Number(stu.total) : MT.amountTotal(stu.fee, stu.unpaid, stu.binder);
+      if (isFinite(t)) total += t;
+      lines.push('▶ ' + String(stu.name || ''));
+      lines.push('교육비: ' + MT.fmtWon(stu.fee));
+      lines.push('미납: ' + MT.fmtWon(stu.unpaid));
+      lines.push('바인더: ' + MT.fmtWon(stu.binder));
+    });
+    lines.push('');
+    lines.push('---');
+    lines.push('✔ 총 합계: ' + MT.fmtWon(total));
+    lines.push('');
+    lines.push(bank ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOBANK);
+    if (bank) {
+      lines.push('');
+      lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+    }
+    lines.push('');
+    lines.push(MT.REMINDER_CLOSING);
+    return lines.join('\n');
   };
 
   /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */
@@ -738,8 +853,12 @@
     return lines.join('\n');
   };
 
-  /** ctx = {settings, month, templates, logMap} → 그 학생의 최종 문구 */
+  /** ctx = {settings, month, templates, logMap, remind?} → 그 학생의 최종 문구
+   *  v15 — ctx.remind=true(🔔 리마인드 모드)면 미납 재안내(리마인드) 문구로 자동 전환 */
   MT.messageFor = function (student, ctx) {
+    if (ctx && ctx.remind) {
+      return MT.buildReminderMessage({ settings: ctx.settings, month: ctx.month, student: student });
+    }
     var ids = MT.resolveNoticeIds(student.name, ctx.logMap, ctx.templates);
     var byId = {};
     (ctx.templates || []).forEach(function (t) { byId[String(t.id)] = t; });

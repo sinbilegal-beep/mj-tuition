@@ -16,6 +16,7 @@ var ST = {
   binder: { q: '', sel: {}, busy: false },   // v10 — 📒 바인더 관리 모달 상태 (검색어 · 학생별 목표 바인더 금액 · 저장 중)
   sib: { name: '', names: [], unionIds: [] },   // v13 — 👨‍👩‍👧 형제·자매 선택 모달 상태 (누른 학생 · 묶인 이름 · 공지 합집합)
   memoChips: MT.parseMemoChips(null),  // v14 — 📝 메모 빠른 칩 목록 (localStorage mjt_memo_chips_v1 · 기본 프리셋 4개)
+  remind: false, pseq: {},            // v15 — 🔔 리마인드 모드(미입금 학생만 · 재안내 문구) · 학생별 입금완료 저장 세대 번호
   addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
   imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false }   // v7 — 진도관리앱에서 불러오기 상태
 };
@@ -192,7 +193,7 @@ function applyData(r) {
   ST.settings = r.settings || {};
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
-  ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.editName = '';
+  ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.pseq = {}; ST.editName = '';
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
   cacheSet(r);
   el('monthSel').innerHTML = ST.months.map(function (m) {
@@ -212,12 +213,17 @@ function studentByName(name) {
 }
 /** v9 — 상단 반·학부 필터를 적용한 학생 목록 (상태 필터·검색 전 단계) */
 function rosterStudents() { return MT.filterRoster(ST.students, ST.teacher, ST.school); }
+/** v15 — 지금 목록의 기준 학생 목록: 반·학부 필터(+ 🔔 리마인드 모드면 입금완료 체크가 안 된 미입금 학생만) */
+function baseStudents() {
+  var list = rosterStudents();
+  return ST.remind ? MT.filterNotPaid(list) : list;
+}
 function phoneOf(name) {
   for (var i = 0; i < ST.contacts.length; i++) if (ST.contacts[i].name === name) return ST.contacts[i].phone || '';
   return '';
 }
 function ctx() {
-  return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts, students: ST.students };
+  return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts, students: ST.students, remind: !!ST.remind };
 }
 function shortTime(s) { return String(s || '').length >= 16 ? String(s).slice(5) : String(s || ''); }
 
@@ -244,11 +250,18 @@ function feeCell(label, val, cls, key) {
 function badgesHtml(s, name) {
   var log = ST.logMap[name];
   var sent = MT.statusOf(log) === '보냄';
+  var paid = MT.isPaid(s);
   var h = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(s.total) + '</span>';
   if (s.unpaid > 0) h += '<span class="badge unpaid" data-badge="unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
   if (s.binder > 0) h += '<span class="badge binder" data-badge="binder">바인더 ' + MT.fmtWon(s.binder) + '</span>';
+  if (paid) h += '<span class="badge paid" data-badge="paid">💰 입금완료</span>';
   h += '<span class="badge st ' + (sent ? 'sent' : 'unsent') + '" data-badge="st">' + (sent ? ('보냄 ✅' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '')) : '미발송') + '</span>';
   return h;
+}
+
+/** v15 — 💰 입금완료 토글 버튼 글자·모양 */
+function paidBtnHtml(name, paid) {
+  return '<button class="btn paybtn' + (paid ? ' on' : ' ghost') + '" type="button" data-act="paid" data-name="' + MT.esc(name) + '" aria-pressed="' + (paid ? 'true' : 'false') + '" title="' + (paid ? '눌러서 입금완료 해제 (미입금으로 되돌리기)' : '눌러서 입금완료로 표시 (다음 달 미납 이월에서 제외됩니다)') + '">' + (paid ? '💰 입금완료 ✅' : '💰 입금완료') + '</button>';
 }
 
 /** 금액 수정 패널 (평소엔 hidden — ‘✏️ 금액 수정’을 누른 카드만 열림) */
@@ -285,7 +298,7 @@ function cardHtml(s) {
   var memo = log ? (log.memo || '') : '';
   var msg = MT.messageFor(s, ctx());
 
-  return '<article class="card' + (sent ? ' sent' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
+  return '<article class="card' + (sent ? ' sent' : '') + (MT.isPaid(s) ? ' paid' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
     '<div class="chead">' +
       '<label class="cbx" title="여러 명 선택(일괄 공지)"><input type="checkbox" data-act="sel" data-name="' + MT.esc(name) + '"' + (ST.selected[name] ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 선택"></label>' +
       '<div class="who"><span class="nm">' + MT.esc(name) + '</span>' + gradeBadgeHtml(s) + teacherBadgeHtml(s) + sibBadgeHtml(s) + '</div>' +
@@ -316,12 +329,13 @@ function cardHtml(s) {
       smsControlHtml(name, phone, msg) +
       '<button class="btn" type="button" data-act="copy" data-name="' + MT.esc(name) + '">📋 문구 복사</button>' +
       '<button class="btn ghost" type="button" data-act="toggle" data-name="' + MT.esc(name) + '" title="' + (sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시') + '">' + (sent ? '보냄 ✅' : '⬜ 보냄 체크') + '</button>' +
+      paidBtnHtml(name, MT.isPaid(s)) +   // v15 — 💰 입금완료 토글
     '</div>' +
   '</article>';
 }
 
 function renderList() {
-  var shown = MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
+  var shown = MT.filterStudents(baseStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
   var groups = MT.groupStudents(shown, { sort: ST.sort, dir: ST.dir });
   var html = '', total = 0;
   groups.forEach(function (g) {
@@ -330,6 +344,7 @@ function renderList() {
     total += g.count;
   });
   el('list').innerHTML = html;
+  el('empty').textContent = ST.remind ? '입금완료 체크가 안 된 미입금 학생이 없습니다.' : '조건에 맞는 학생이 없습니다.';
   el('empty').classList.toggle('hidden', total > 0);
   updateSummary();
 }
@@ -427,11 +442,18 @@ function paintCard(name) {
   if (panel) panel.classList.toggle('hidden', ST.editName !== name);
   var aeb = card.querySelector('[data-act="aedit-open"]');
   if (aeb) aeb.setAttribute('aria-expanded', ST.editName === name ? 'true' : 'false');
+  card.classList.toggle('paid', MT.isPaid(s));   // v15 — 입금완료 카드 표시
   var chips = card.querySelectorAll('.tplchip');
   for (var i = 0; i < chips.length; i++) {
     var on = ids.indexOf(chips[i].getAttribute('data-id')) >= 0;
     chips[i].classList.toggle('on', on);
     chips[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  var payOld = card.querySelector('[data-act="paid"]');
+  if (payOld) {
+    var payWrap = document.createElement('span');
+    payWrap.innerHTML = paidBtnHtml(name, MT.isPaid(s));
+    payOld.parentNode.replaceChild(payWrap.firstChild, payOld);
   }
   var pv = card.querySelector('[data-pvtext]');
   if (pv) pv.textContent = msg;
@@ -553,25 +575,70 @@ function updateStatsBar() {
   var box = el('statsBar');
   if (!box) return;
   if (!ST.month) { box.innerHTML = ''; box.classList.add('hidden'); return; }
-  var shown = MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
+  var shown = MT.filterStudents(baseStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
   var s = MT.stats(shown, ST.logMap);
+  var pc = MT.paidCounts(shown);
+  var remind = !!ST.remind;
   var scope = MT.rosterScopeLabel(ST.teacher, ST.school);
   var filterName = (ST.filter === '전체') ? '전체' : MT.filterChipLabel(ST.filter);
-  var scopeText = MT.statsScope(ST.month, scope, filterName, s.count, ST.q);
+  var scopeText = MT.statsScope(ST.month, scope, filterName, s.count, ST.q, remind);
   var sep = '<span class="sbsep"> · </span>';
   box.innerHTML =
     '<span class="sb-scope" data-sb="scope">' + MT.esc(scopeText) + '</span>' + sep +
     '<span class="sb-item" data-sb="total">총 청구 <b>' + MT.fmtWon(s.total) + '</b></span>' + sep +
     '<span class="sb-item sb-sent" data-sb="sent">보냄 <b>' + s.sent + '명</b></span>' + sep +
     '<span class="sb-item sb-unsent" data-sb="unsent">미발송 <b>' + s.unsent + '명</b></span>' + sep +
-    '<span class="sb-item sb-unpaid' + (s.unpaid > 0 ? ' on' : '') + '" data-sb="unpaid">미납 <b>' + s.unpaid + '명</b>(' + MT.fmtWon(s.unpaidSum) + ')</span>';
-  box.title = '총 청구 = 보이는 학생들의 합계(교육비+미납액+바인더) 합 · 미납 = 미납액 또는 바인더가 있는 학생(미납액+바인더 합)';
+    '<span class="sb-item sb-unpaid' + (s.unpaid > 0 ? ' on' : '') + '" data-sb="unpaid">미납 <b>' + s.unpaid + '명</b>(' + MT.fmtWon(s.unpaidSum) + ')</span>' + sep +
+    '<span class="sb-item sb-notpaid' + (pc.notPaid > 0 ? ' on' : '') + '" data-sb="notpaid">미입금 <b>' + pc.notPaid + '명</b></span>' + sep +
+    '<button type="button" class="sb-remind' + (remind ? ' on' : '') + '" data-sbact="remind" aria-pressed="' + (remind ? 'true' : 'false') + '" title="입금완료 체크가 안 된 미입금 학생만 추려서 미납 재안내(리마인드) 문구로 보냅니다">🔔 리마인드 모드</button>';
+  box.title = '총 청구 = 보이는 학생들의 합계(교육비+미납액+바인더) 합 · 미납 = 미납액 또는 바인더가 있는 학생(미납액+바인더 합) · 미입금 = 입금완료 체크가 안 된 학생 (🔔 리마인드 모드로 미입금 학생만 보기)';
+  box.classList.toggle('remindon', remind);
   box.classList.remove('hidden');
+}
+
+/* ───────────────────────── v15 · 🔔 리마인드 모드 · 💰 입금완료 ───────────────────────── */
+/** 🔔 리마인드 모드 켜기/끄기 — 켜면 입금완료 체크가 안 된 미입금 학생만 보이고 문자 문구가 미납 재안내 문구로 바뀝니다 */
+function setRemind(on) {
+  var next = !!on;
+  if (ST.remind === next) return;
+  ST.remind = next;
+  ST.selected = {}; ST.bulkIds = {};
+  bumpWrite();
+  updateFilters(); renderList(); updateBulkBar(); cacheNow();
+  toast(next ? '🔔 리마인드 모드 — 미입금 학생만 보이고 문자 문구가 미납 재안내 문구로 바뀝니다.' : '🔔 리마인드 모드를 껐습니다. 일반 문구로 돌아왔습니다.');
+}
+/** 💰 입금완료 토글 — 낙관적 UI 후 apiMarkPaid 로 월별 탭 G열(입금완료)에 Y/공백 저장 · 실패 시 롤백 */
+function togglePaid(name) {
+  var s = studentByName(name);
+  if (!s) return;
+  var prev = MT.isPaid(s);
+  var next = !prev;
+  s.paid = next;
+  ST.pseq[name] = (ST.pseq[name] || 0) + 1;
+  var mySeq = ST.pseq[name];
+  bumpWrite();
+  paintCard(name); updateFilters(); updateSummary(); updateBulkBar();
+  if (ST.remind && next) renderList();   // 리마인드 모드에서는 입금완료 학생이 목록에서 빠짐
+  cacheNow();
+  call('apiMarkPaid', [{ month: ST.month, student: name, paid: next }], function (r) {
+    if (ST.pseq[name] !== mySeq) return;
+    s.paid = !!r.paid;
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); cacheNow();
+    toast(name + ' 학생을 ' + (s.paid ? '💰 입금완료' : '미입금') + '로 표시했습니다.');
+  }, function (r) {
+    if (ST.pseq[name] !== mySeq) return;
+    s.paid = prev;
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); updateBulkBar(); cacheNow();
+    if (ST.remind && next) renderList();   // 실패로 되돌리면 목록에 다시 나타남
+    toast((r && r.message) || '입금완료 표시를 저장하지 못했습니다.', true);
+  });
 }
 
 function updateFilters() {
   updateRosterFilters();
-  var c = MT.counts(rosterStudents(), ST.logMap, ST.contacts);
+  var c = MT.counts(baseStudents(), ST.logMap, ST.contacts);
   var countOf = { '전체': c.total, '미발송': c.unsent, '보냄': c.sent, '미납 있음': c.unpaid, '연락처 없음': c.noContact };
   el('filters').innerHTML = MT.STATUS_FILTERS.map(function (f) {
     var on = ST.filter === f;
@@ -616,7 +683,7 @@ function selNames() {
 }
 /** ‘전체 선택’ 범위 — 지금 목록에 보이는(반·학부·상태·검색 적용) 학생 이름 */
 function bulkListNames() {
-  return MT.filterStudents(rosterStudents(), ST.logMap, ST.filter, ST.q, ST.contacts).map(function (s) { return s.name; });
+  return MT.filterStudents(baseStudents(), ST.logMap, ST.filter, ST.q, ST.contacts).map(function (s) { return s.name; });
 }
 /** 1명 이상 체크되면 화면 하단 플로팅 바(#bulkBar)를 띄우고, 선택 인원·전체 선택·공지 칩 상태를 맞춥니다 */
 function updateBulkBar() {
@@ -913,7 +980,7 @@ function openSibModal(name) {
   var groupMsg = MT.groupMessageFor(names, ctx());
   var unionIds = MT.groupNoticeIds(names, ST.logMap, ST.templates);
   ST.sib = { name: name, names: names, unionIds: unionIds };
-  el('sibDesc').innerHTML = '같은 연락처(<b>' + MT.esc(phone) + '</b>)로 묶인 형제·자매입니다. 따로 보낼지, 한 통으로 함께 보낼지 골라 주세요.';
+  el('sibDesc').innerHTML = '같은 연락처(<b>' + MT.esc(phone) + '</b>)로 묶인 형제·자매입니다. 따로 보낼지, 한 통으로 함께 보낼지 골라 주세요.' + (ST.remind ? ' 🔔 <b>리마인드 모드</b> — 미납 재안내 문구로 보냅니다.' : '');
   el('sibStat').innerHTML = sibStatusHtml(names);
   el('sibSingleLabel').textContent = name;
   el('sibSingleGo').setAttribute('href', MT.smsHref(phone, singleMsg, MT.isIOS(navigator.userAgent)));
@@ -973,8 +1040,10 @@ function copyText(text, okMsg) {
 }
 
 function downloadCsv() {
-  var csv = MT.buildCsv(ST.students, ctx());
-  if (!csv.count) { toast('연락처가 있는 학생이 없습니다. 학생 카드에서 연락처를 먼저 입력해 주세요.', true); return; }
+  // v15 — 🔔 리마인드 모드에서는 미입금 학생만 · 재안내 문구로 CSV 를 만듭니다
+  var list = ST.remind ? MT.filterNotPaid(ST.students) : ST.students;
+  var csv = MT.buildCsv(list, ctx());
+  if (!csv.count) { toast(ST.remind ? '연락처가 있는 미입금 학생이 없습니다.' : '연락처가 있는 학생이 없습니다. 학생 카드에서 연락처를 먼저 입력해 주세요.', true); return; }
   var blob = new Blob([csv.text], { type: 'text/csv;charset=utf-8' });
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
@@ -1004,7 +1073,7 @@ function syncNextMonthBtn() {
 function createNextMonth() {
   var info = nextMonthInfo();
   if (!info || info.exists) return;
-  if (!confirm('‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 새로 만들까요?\n(새 달 탭의 바인더는 0원으로 초기화되고, 교육비·미납액은 그대로 복사됩니다. 금액은 카드의 ‘✏️ 금액 수정’에서 언제든 고칠 수 있습니다)')) return;
+  if (!confirm('‘' + ST.month + '’ 탭을 복사해 ‘' + info.to + '’ 탭을 새로 만들까요?\n(입금완료 ✅ 학생은 새 달 미납액 0원, 입금완료가 아닌 학생은 ‘' + ST.month + '’ 합계가 새 달 미납액으로 자동 이월됩니다. 바인더는 0원으로 초기화되고 교육비는 그대로 유지됩니다. 금액은 카드의 ‘✏️ 금액 수정’에서 언제든 고칠 수 있습니다)')) return;
   call('apiCreateNextMonth', [{ from: ST.month, to: info.to }], function (r) {
     ST.months = r.months || ST.months;
     toast('‘' + r.month + '’ 탭을 만들었습니다.');
@@ -1512,6 +1581,13 @@ function bindEvents() {
     updateFilters(); renderList();
   });
 
+  // v15 — 요약 바의 🔔 리마인드 모드 토글
+  el('statsBar').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-sbact="remind"]') : null;
+    if (!b) return;
+    setRemind(!ST.remind);
+  });
+
   // v11 — 반(선생님)·학부 필터는 드롭다운 하나로 (기기에 기억)
   el('teacherSel').addEventListener('change', function () {
     ST.teacher = MT.parseTeacherPref(el('teacherSel').value);
@@ -1676,6 +1752,7 @@ function bindEvents() {
       saveLog(name, { status: sent ? '미발송' : '보냄' });
       return;
     }
+    if (act === 'paid') { togglePaid(name); return; }   // v15 — 💰 입금완료 토글
     if (act === 'sms') {
       var phone = phoneOf(name);
       if (!MT.digits(phone)) { ev.preventDefault(); toast('연락처를 먼저 입력해 주세요.', true); return; }

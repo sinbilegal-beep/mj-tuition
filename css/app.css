@@ -546,6 +546,22 @@ body.bulkopen .toast { bottom: 86px; }
 .chipaddrow .btn { flex: 0 0 auto; height: 38px; }
 .chipfoot { align-items: center; }
 
+/* ───────── v15 · 💰 입금완료 체크 · 🔔 리마인드 모드 ───────── */
+.card.paid { border-color: #b9dfd7; background: #f8fcfa; }
+.badge.paid { background: #d9f2ea; color: #0e6b5a; }
+.btn.paybtn { color: #0e6b5a; border-color: #b9dfd7; background: #fff; font-weight: 700; }
+.btn.paybtn:hover { background: #eaf7f3; }
+.btn.paybtn.on { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 800; }
+.statsbar .sb-notpaid.on, .statsbar .sb-notpaid.on b { color: #98570a; }
+.statsbar .sb-remind {
+  display: inline-block; margin-left: 1px; padding: 1px 9px; border-radius: 999px; border: 1px solid #e8d3a8;
+  background: #fffaf0; color: #8a5d12; font-size: 11.5px; font-weight: 800; line-height: 1.35; white-space: nowrap;
+  cursor: pointer; touch-action: manipulation; vertical-align: baseline; font-family: inherit;
+}
+.statsbar .sb-remind:hover { background: #fff3da; }
+.statsbar .sb-remind.on { background: #b86e00; border-color: #b86e00; color: #fff; }
+.statsbar.remindon { border-color: #e8c98e; background: #fffdf7; }
+
 /* ───────── 작은 화면 ───────── */
 @media (max-width: 900px) {
   .list { grid-template-columns: 1fr; }
@@ -605,6 +621,7 @@ body.bulkopen .toast { bottom: 86px; }
   .sheet { padding: 16px 14px; border-radius: 16px; max-height: calc(100dvh - 20px); }
   .form, .pinform { grid-template-columns: 1fr; }
   .statsbar { padding: 4px 9px; margin: -3px 0 8px; font-size: 11px; line-height: 1.5; }
+  .statsbar .sb-remind { padding: 1px 7px; font-size: 10.5px; margin-left: 0; }
   .bulkbar {
     bottom: 10px; width: calc(100vw - 16px); padding: 8px 9px; gap: 6px; border-radius: 13px;
     display: grid; grid-template-columns: minmax(0, 1fr) auto;
