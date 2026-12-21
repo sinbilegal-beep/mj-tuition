@@ -695,7 +695,6 @@ body.bulkopen .toast { bottom: 86px; }
 .spfield.amt input { width: 76px; }
 .spfield span { font-size: 12px; color: var(--muted); }
 .spfield input:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
-.sparrow { font-size: 12px; color: var(--muted); }
 .spwon { font-size: 12px; font-weight: 800; color: #1d4f86; min-width: 66px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .spfoot { align-items: center; }
 @media (max-width: 640px) {
@@ -714,4 +713,76 @@ body.bulkopen .toast { bottom: 86px; }
   .spfield input { width: 44px; }
   .spfield.amt input { width: 74px; }
   .spwon { min-width: 60px; }
+}
+
+/* ───────── v17 · ❄️ 특강 일괄 입력 모달 개편 (필터 · 중복 금액칸 정리 · 파란 강조) ───────── */
+.spfilters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px;
+  margin: 0 0 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 11px;
+  background: #f8fbfa;
+}
+.spfgrp { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.spflab { font-size: 11.5px; font-weight: 800; color: var(--muted); white-space: nowrap; margin-right: 2px; }
+.spfchips { flex-wrap: nowrap; gap: 4px; }
+.spfchip { min-height: 28px; padding: 0 9px; font-size: 12px; }
+.spfview { border-color: #b8cdea; color: #2a5b8f; }
+.spfview.on { background: #2a5b8f; border-color: #2a5b8f; color: #fff; }
+.spbulk .spscope {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px;
+  background: #eaf3ff; border: 1px solid #c9dcf5; color: #1d4f86;
+  font-size: 11.5px; font-weight: 800; white-space: nowrap;
+}
+.spsec { display: flex; align-items: center; gap: 7px; margin: 5px 1px 0; padding: 3px 2px 0; }
+.spsec:first-child { margin-top: 0; padding-top: 0; }
+.spsec span { font-size: 12.5px; font-weight: 800; color: var(--teal-dark); letter-spacing: -.2px; white-space: nowrap; }
+.spsec::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--line); }
+
+/* 0원 행은 차분한 흰색 · 특강 > 0 행은 연한 하늘색 + 파란 왼쪽 강조 */
+.srow { background: #fff; }
+.srow.on { border-color: #9fc3ee; background: #eaf3ff; box-shadow: inset 3px 0 0 #2a5b8f; }
+.srow.chg:not(.on) { border-color: #ecd6a6; box-shadow: inset 3px 0 0 #c58a1d; }
+.spcount {
+  display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 800; white-space: nowrap;
+}
+.spcount:empty { display: none; }
+.spcount.on { background: #dbeafe; color: #1d4f86; border: 1px solid #b8cdea; }
+.spchg {
+  display: inline-flex; align-items: center; gap: 3px; height: 19px; padding: 0 6px; border-radius: 999px;
+  background: #fff5df; border: 1px solid #ecd6a6; color: #a36a0a;
+  font-size: 10.5px; font-weight: 800; white-space: nowrap;
+}
+.spchg i { width: 5px; height: 5px; border-radius: 50%; background: #c58a1d; display: inline-block; }
+.srow .sctl { gap: 4px; }
+.sessctl { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.srow .spwon { font-size: 14px; font-weight: 800; color: #1d4f86; min-width: 70px; }
+.srow .spwon.zero { color: #9aa8a6; font-weight: 600; font-size: 12.5px; }
+.spdirectbtn {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 999px;
+  border: 1px dashed #b8cdea; background: #fff; color: #2a5b8f;
+  font-size: 11px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; flex: 0 0 auto;
+}
+.spdirectbtn:hover { background: #f0f6ff; }
+.spdirectbtn.on { background: #2a5b8f; border-style: solid; border-color: #2a5b8f; color: #fff; }
+.spdirectrow {
+  flex: 1 1 100%; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+  margin-top: 1px; padding-top: 5px; border-top: 1px dashed #cfe3de;
+}
+.spdirectrow .lab { font-size: 11.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.spdirectrow .spfield.amt input { width: 92px; }
+.spdnote { font-size: 11px; font-weight: 700; color: #a36a0a; white-space: nowrap; }
+.spdirectok { height: 28px; padding: 0 9px; font-size: 11.5px; }
+
+@media (max-width: 640px) {
+  .spfilters { gap: 4px 8px; padding: 6px 7px; margin-bottom: 7px; }
+  .spfgrp { gap: 3px; }
+  .spflab { font-size: 10.5px; }
+  .spfchip { min-height: 26px; padding: 0 7px; font-size: 11px; }
+  .spbulk .spscope { height: 22px; padding: 0 7px; font-size: 10.5px; }
+  .spsec span { font-size: 12px; }
+  .srow .spwon { font-size: 13px; min-width: 62px; }
+  .srow .spwon.zero { font-size: 11.5px; }
+  .spdirectbtn { height: 26px; padding: 0 7px; font-size: 10.5px; }
+  .spdirectrow .spfield.amt input { width: 84px; }
+  .spdirectok { height: 27px; padding: 0 8px; font-size: 11px; }
 }

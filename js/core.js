@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v16';
+  MT.APPVER = 'v17';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -589,6 +589,64 @@
       if (want !== MT.specialOf(s)) out.push({ student: s.name, amount: want });
     });
     return out;
+  };
+
+  /* ───── v17 · ❄️ 특강 일괄 입력 모달 — 반/학부/보기 필터 · 직접 입력 판정 ───── */
+  /** 특강 모달의 반 필터 칩 — key '' 는 전체 */
+  MT.SPECIAL_TEACHER_FILTERS = [{ key: '', label: '전체' }, { key: '정현', label: '정현' }, { key: '민지애', label: '민지애' }];
+  /** 특강 모달의 학부 필터 칩 — key '' 는 전체 */
+  MT.SPECIAL_SCHOOL_FILTERS = [{ key: '', label: '전체' }, { key: 'high', label: '고등부' }, { key: 'middle', label: '중등부' }];
+  /** 특강 모달의 보기 필터 — key '' 전체 · 'special' 특강 > 0 인 학생만 */
+  MT.SPECIAL_VIEW_FILTERS = [{ key: '', label: '전체' }, { key: 'special', label: '❄️ 특강 있음' }];
+  /** 특강 모달 보기 필터 값 정리: '' (전체) | 'special' */
+  MT.parseSpecialView = function (raw) { return String(raw == null ? '' : raw).trim() === 'special' ? 'special' : ''; };
+  /** 학생의 특강 금액 — 모달 편집 중 선택값(sel)이 있으면 그 값, 없으면 저장값 specialOf */
+  MT.specialAmountOf = function (s, sel) {
+    if (!s || !s.name) return 0;
+    if (sel && Object.prototype.hasOwnProperty.call(sel, s.name)) return MT.amountInt(sel[s.name]);
+    return MT.specialOf(s);
+  };
+  /** 특강 모달 '❄️ 특강 있음(N)' 건수 — 반·학부 필터 범위 안에서 특강 > 0 인 학생 수 (편집 중 선택값 기준 · sel 생략 시 저장값) */
+  MT.specialViewCount = function (students, teacher, school, sel) {
+    var n = 0;
+    MT.filterRoster(students, teacher, school).forEach(function (s) {
+      if (s && s.name && MT.specialAmountOf(s, sel) > 0) n++;
+    });
+    return n;
+  };
+  /** 특강 모달 목록 필터 — 반 · 학부 · 보기(특강 있음, 편집 중 선택값 기준) · 이름/초성 검색을 함께 적용 (원래 순서 유지) */
+  MT.filterSpecialList = function (students, teacher, school, view, query, sel) {
+    var t = MT.parseTeacherPref(teacher), sc = MT.parseSchoolPref(school), vw = MT.parseSpecialView(view);
+    return (students || []).filter(function (s) {
+      if (!s || !s.name) return false;
+      if (t && MT.teacherLabel(s.teacher) !== t) return false;
+      if (sc && MT.gradeSchool(s.grade) !== sc) return false;
+      if (vw === 'special' && MT.specialAmountOf(s, sel) <= 0) return false;
+      return MT.matches(s.name, query);
+    });
+  };
+  /** 5만 원 단위가 아닌 금액이면 행의 금액 직접 입력칸을 자동으로 펼침 (0원·50,000원 단위는 false) */
+  MT.specialNeedsDirect = function (amount) {
+    var v = MT.amountInt(amount);
+    return v > 0 && !MT.specialSessions(v);
+  };
+  /** 직접 입력칸 표시 여부 — 사용자가 ✏️ 직접 을 눌렀거나 5만 원 단위가 아닌 금액이 들어 있을 때 */
+  MT.specialDirectOpen = function (flag, amount) { return !!flag || MT.specialNeedsDirect(amount); };
+  /** 특강 모달 행의 회차 표시 글자: 200000 → '❄️ 4회' · 123456 → '❄️ 특강' · 0 → '' */
+  MT.specialRowBadge = function (amount) {
+    var v = MT.amountInt(amount);
+    if (!v) return '';
+    var n = MT.specialSessions(v);
+    return '❄️ ' + (n ? (n + '회') : '특강');
+  };
+  /** 특강 모달 소제목 — 명단 정렬과 같은 고등부·중등부·기타 구분 */
+  MT.SPECIAL_SECTIONS = { high: '고등부', middle: '중등부', other: '기타' };
+  /** 특강 모달 목록을 고등부 → 중등부 → 기타 소제목으로 묶음 (각 소제목에 인원 포함, 빈 구분은 빠짐) */
+  MT.specialGroups = function (students) {
+    return MT.groupStudents(students || [], { sort: 'grade', dir: 'asc' }).map(function (g) {
+      var lab = MT.SPECIAL_SECTIONS[g.key] || '';
+      return { key: g.key, title: lab ? (lab + ' · ' + g.count + '명') : ('전체 · ' + g.count + '명'), count: g.count, students: g.students };
+    });
   };
 
   /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */

@@ -14,7 +14,7 @@ var ST = {
   teacher: '', school: '',           // v9 — 선생님 반 필터('' | '정현' | '민지애') · 학부 필터('' | 'high' | 'middle')
   roster: { tab: 'current', q: '' }, // v9 — 👥 명단 관리 모달 상태
   binder: { q: '', sel: {}, busy: false },   // v10 — 📒 바인더 관리 모달 상태 (검색어 · 학생별 목표 바인더 금액 · 저장 중)
-  special: { q: '', sel: {}, busy: false },  // v16 — ❄️ 특강 일괄 입력 모달 상태 (검색어 · 학생별 목표 특강 금액 · 저장 중)
+  special: { q: '', sel: {}, busy: false, teacher: '', school: '', view: '', direct: {} },  // v16 — ❄️ 특강 일괄 입력 모달 상태 (검색어 · 목표 특강 금액 · 저장 중 / v17 — 반·학부·보기 필터 · 직접 입력 펼침)
   sib: { name: '', names: [], unionIds: [] },   // v13 — 👨‍👩‍👧 형제·자매 선택 모달 상태 (누른 학생 · 묶인 이름 · 공지 합집합)
   memoChips: MT.parseMemoChips(null),  // v14 — 📝 메모 빠른 칩 목록 (localStorage mjt_memo_chips_v1 · 기본 프리셋 4개)
   remind: false, pseq: {},            // v15 — 🔔 리마인드 모드(미입금 학생만 · 재안내 문구) · 학생별 입금완료 저장 세대 번호
@@ -195,7 +195,7 @@ function applyData(r) {
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
   ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.pseq = {}; ST.editName = '';
-  ST.special.sel = {}; ST.special.busy = false;   // v16 — 특강 일괄 입력 모달 선택값 초기화
+  ST.special.sel = {}; ST.special.busy = false; ST.special.teacher = ''; ST.special.school = ''; ST.special.view = ''; ST.special.direct = {};   // v16/v17 — 특강 일괄 입력 모달 상태 초기화
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
   cacheSet(r);
   el('monthSel').innerHTML = ST.months.map(function (m) {
@@ -1494,12 +1494,16 @@ function saveBinders() {
   });
 }
 
-/* ───────────────────────── v16 · ❄️ 특강 일괄 입력 모달 ───────────────────────── */
-/** 모달을 열 때 — 현재 월 학생 전체의 특강 금액으로 선택값을 초기화 */
+/* ───────────────────────── v16 · ❄️ 특강 일괄 입력 모달 (v17 개편) ───────────────────────── */
+/** 모달을 열 때 — 현재 월 학생 전체의 특강 금액으로 선택값을 초기화 (반·학부·보기 필터·검색·직접입력 초기화) */
 function openSpecialModal() {
   closeAdminMenu();
   ST.special.q = '';
   ST.special.busy = false;
+  ST.special.teacher = '';
+  ST.special.school = '';
+  ST.special.view = '';
+  ST.special.direct = {};
   ST.special.sel = MT.specialSelInit(ST.students);
   el('specialQ').value = '';
   el('specialMonth').textContent = ST.month;
@@ -1508,15 +1512,33 @@ function openSpecialModal() {
   showModal('specialModal');
   renderSpecialList();
 }
-/** 상단 전체 일괄 회차 칩 (0회 · 2회(10만) · 4회(20만) · 6회(30만) · 8회(40만) · 10회(50만)) */
+/** 상단 전체 일괄 회차 칩 (0회 · 2회(10만) · 4회(20만) · 6회(30만) · 8회(40만) · 10회(50만)) — 지금 보이는 학생에게만 적용 */
 function renderSpecialBulk() {
   el('specialBulk').innerHTML = MT.SPECIAL_SESSIONS.map(function (n) {
-    return '<button type="button" class="chip spbulkchip" data-spbulk="' + n + '" title="지금 목록에 보이는 학생 전체에게 ' + n + '회(' + MT.fmtWon(n * MT.SPECIAL_UNIT) + ') 적용">' + MT.esc(MT.sessionChipLabel(n)) + '</button>';
+    return '<button type="button" class="chip spbulkchip" data-spbulk="' + n + '" title="지금 보이는 학생 전체에게 ' + n + '회(' + MT.fmtWon(n * MT.SPECIAL_UNIT) + ') 적용">' + MT.esc(MT.sessionChipLabel(n)) + '</button>';
   }).join('');
 }
+/** v17 — 모달 안 필터 칩(반 · 학부 · 보기). '❄️ 특강 있음(N)' 의 N 은 현재 반·학부 필터 범위 안의 특강 학생 수 */
+function renderSpecialFilters() {
+  var t = ST.special.teacher || '', sc = ST.special.school || '', vw = ST.special.view || '';
+  el('specialTeacher').innerHTML = MT.SPECIAL_TEACHER_FILTERS.map(function (f) {
+    var on = t === f.key;
+    return '<button type="button" class="chip spfchip' + (on ? ' on' : '') + '" data-spf="teacher" data-spfval="' + MT.esc(f.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(f.label) + '</button>';
+  }).join('');
+  el('specialSchool').innerHTML = MT.SPECIAL_SCHOOL_FILTERS.map(function (f) {
+    var on = sc === f.key;
+    return '<button type="button" class="chip spfchip' + (on ? ' on' : '') + '" data-spf="school" data-spfval="' + MT.esc(f.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(f.label) + '</button>';
+  }).join('');
+  var spN = MT.specialViewCount(ST.students, t, sc, ST.special.sel);
+  el('specialView').innerHTML = MT.SPECIAL_VIEW_FILTERS.map(function (f) {
+    var on = vw === f.key;
+    var label = (f.key === 'special') ? (f.label + '(' + spN + ')') : f.label;
+    return '<button type="button" class="chip spfchip spfview' + (on ? ' on' : '') + '" data-spf="view" data-spfval="' + MT.esc(f.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(label) + '</button>';
+  }).join('');
+}
+/** v17 — 지금 필터·검색으로 보이는 학생 목록 (반 → 학부 → 보기(특강 있음) → 이름·초성 검색) */
 function specialListStudents() {
-  var q = ST.special.q || '';
-  return ST.students.filter(function (s) { return MT.matches(s.name, q); });
+  return MT.filterSpecialList(ST.students, ST.special.teacher, ST.special.school, ST.special.view, ST.special.q, ST.special.sel);
 }
 /** 학생별 선택값(목표 특강 금액) — 없으면 현재 저장값 */
 function specialWantOf(name) {
@@ -1527,36 +1549,54 @@ function specialWantOf(name) {
 function specialRowEl(name) {
   return el('specialList').querySelector('.srow[data-name="' + (window.CSS && CSS.escape ? CSS.escape(name) : name) + '"]');
 }
+/** v17 — 행 기본 모양: [−] [4]회 [+] 200,000원 · ✏️ 직접 (직접 입력칸은 접혀 있고 누르거나 5만원 단위가 아니면 펼침) */
 function specialRowHtml(s) {
   var name = s.name;
   var cur = MT.specialOf(s);
   var want = specialWantOf(name);
   var chg = want !== cur;
-  var sess = want === 0 ? '0' : (MT.specialSessions(want) ? String(MT.specialSessions(want)) : '');
+  var unit = want > 0 ? MT.specialSessions(want) : 0;
+  var sess = want === 0 ? '0' : (unit ? String(unit) : '');
+  var directOpen = MT.specialDirectOpen(ST.special.direct[name], want);
+  var needsDirect = MT.specialNeedsDirect(want);
   var g = MT.gradeLabel(s.grade);
   var sc = MT.gradeSchool(g);
   var gb = g ? '<span class="gradebadge' + (sc === 'high' ? ' high' : (sc === 'middle' ? ' mid' : '')) + '">' + MT.esc(g) + '</span>' : '';
   var tb = teacherBadgeHtml(s) || '<span class="teacherbadge none">반 미지정</span>';
-  var curTxt = cur > 0 ? '<span class="scur">현재 ' + MT.fmtWon(cur) + '</span>' : '<span class="scur none">현재 0원</span>';
+  var badgeTxt = want > 0 ? MT.specialRowBadge(want) : '';
   return '<div class="srow' + (want > 0 ? ' on' : '') + (chg ? ' chg' : '') + '" data-name="' + MT.esc(name) + '">' +
-    '<div class="smain"><span class="snm">' + MT.esc(name) + '</span>' + gb + tb + curTxt + '</div>' +
+    '<div class="smain"><span class="snm">' + MT.esc(name) + '</span>' + gb + tb +
+      '<span class="spcount' + (want > 0 ? ' on' : '') + '" data-spcount>' + MT.esc(badgeTxt) + '</span>' +
+      '<span class="spchg' + (chg ? '' : ' hidden') + '" data-spchg>' + (chg ? '<i></i>변경됨' : '') + '</span>' +
+    '</div>' +
     '<div class="sctl">' +
-      '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="-1" aria-label="' + MT.esc(name) + ' 특강 회차 줄이기">−</button>' +
-      '<label class="spfield sess"><input type="text" inputmode="numeric" autocomplete="off" data-spsess="' + MT.esc(name) + '" value="' + MT.esc(sess) + '" placeholder="0" aria-label="' + MT.esc(name) + ' 특강 회차"><span>회</span></label>' +
-      '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="1" aria-label="' + MT.esc(name) + ' 특강 회차 늘리기">+</button>' +
-      '<span class="sparrow">=</span>' +
+      '<span class="sessctl">' +
+        '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="-1" aria-label="' + MT.esc(name) + ' 특강 회차 줄이기">−</button>' +
+        '<label class="spfield sess"><input type="text" inputmode="numeric" autocomplete="off" data-spsess="' + MT.esc(name) + '" value="' + MT.esc(sess) + '" placeholder="0" aria-label="' + MT.esc(name) + ' 특강 회차"><span>회</span></label>' +
+        '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="1" aria-label="' + MT.esc(name) + ' 특강 회차 늘리기">+</button>' +
+      '</span>' +
+      '<span class="spwon' + (want > 0 ? ' on' : ' zero') + '" data-spwon="' + MT.esc(name) + '">' + MT.fmtWon(want) + '</span>' +
+      '<button type="button" class="spdirectbtn' + (directOpen ? ' on' : '') + '" data-spact="direct" data-name="' + MT.esc(name) + '" aria-expanded="' + (directOpen ? 'true' : 'false') + '" title="5만 원 단위가 아닌 금액을 직접 입력">✏️ 직접</button>' +
+    '</div>' +
+    '<div class="spdirectrow' + (directOpen ? '' : ' hidden') + '" data-spdirectrow="' + MT.esc(name) + '">' +
+      '<span class="lab">금액 직접 입력</span>' +
       '<label class="spfield amt"><input type="text" inputmode="numeric" autocomplete="off" data-spamtin="' + MT.esc(name) + '" value="' + MT.digits(want) + '" placeholder="0" aria-label="' + MT.esc(name) + ' 특강 금액"><span>원</span></label>' +
-      '<span class="spwon" data-spwon="' + MT.esc(name) + '">' + MT.fmtWon(want) + '</span>' +
+      '<span class="spdnote' + (needsDirect ? '' : ' hidden') + '">5만 원 단위가 아닌 금액</span>' +
+      '<button type="button" class="btn sm spdirectok' + (needsDirect ? ' hidden' : '') + '" data-spact="direct-close" data-name="' + MT.esc(name) + '">완료</button>' +
     '</div>' +
   '</div>';
 }
 function renderSpecialList() {
   var list = specialListStudents();
   el('specialCount').textContent = String(ST.students.length);
+  el('specialScope').textContent = '보이는 ' + list.length + '명';
   if (!list.length) {
-    el('specialList').innerHTML = '<p class="noimp">' + (ST.students.length ? '검색 결과가 없습니다.' : '이 달 명단이 비어 있습니다.') + '</p>';
+    el('specialList').innerHTML = '<p class="noimp">' + (ST.students.length ? '조건에 맞는 학생이 없습니다.' : '이 달 명단이 비어 있습니다.') + '</p>';
   } else {
-    el('specialList').innerHTML = list.map(specialRowHtml).join('');
+    el('specialList').innerHTML = MT.specialGroups(list).map(function (g) {
+      var head = g.key ? '<div class="spsec" data-spsec="' + g.key + '"><span>' + MT.esc(g.title) + '</span></div>' : '';
+      return head + g.students.map(specialRowHtml).join('');
+    }).join('');
   }
   updateSpecialFoot();
 }
@@ -1565,18 +1605,39 @@ function paintSpecialRow(name, skip) {
   var row = specialRowEl(name), s = studentByName(name);
   if (!row || !s) return;
   var want = specialWantOf(name), cur = MT.specialOf(s);
+  var chg = want !== cur;
+  var unit = want > 0 ? MT.specialSessions(want) : 0;
+  var directOpen = MT.specialDirectOpen(ST.special.direct[name], want);
+  var needsDirect = MT.specialNeedsDirect(want);
   row.classList.toggle('on', want > 0);
-  row.classList.toggle('chg', want !== cur);
+  row.classList.toggle('chg', chg);
   var sessEl = row.querySelector('[data-spsess]');
   var amtEl = row.querySelector('[data-spamtin]');
   var wonEl = row.querySelector('[data-spwon]');
-  var sess = want === 0 ? '0' : (MT.specialSessions(want) ? String(MT.specialSessions(want)) : '');
+  var cntEl = row.querySelector('[data-spcount]');
+  var chgEl = row.querySelector('[data-spchg]');
+  var drow = row.querySelector('[data-spdirectrow]');
+  var dbtn = row.querySelector('[data-spact="direct"]');
+  var dok = row.querySelector('[data-spact="direct-close"]');
+  var dnote = row.querySelector('.spdnote');
+  var sess = want === 0 ? '0' : (unit ? String(unit) : '');
   if (sessEl && skip !== 'sess' && document.activeElement !== sessEl) sessEl.value = sess;
   if (amtEl && skip !== 'amt' && document.activeElement !== amtEl) amtEl.value = MT.digits(want);
-  if (wonEl) wonEl.textContent = MT.fmtWon(want);
+  if (wonEl) {
+    wonEl.textContent = MT.fmtWon(want);
+    wonEl.classList.toggle('on', want > 0);
+    wonEl.classList.toggle('zero', want === 0);
+  }
+  if (cntEl) { cntEl.textContent = want > 0 ? MT.specialRowBadge(want) : ''; cntEl.classList.toggle('on', want > 0); }
+  if (chgEl) { chgEl.classList.toggle('hidden', !chg); chgEl.innerHTML = chg ? '<i></i>변경됨' : ''; }
+  if (drow) drow.classList.toggle('hidden', !directOpen);
+  if (dbtn) { dbtn.classList.toggle('on', directOpen); dbtn.setAttribute('aria-expanded', directOpen ? 'true' : 'false'); }
+  if (dok) dok.classList.toggle('hidden', needsDirect);
+  if (dnote) dnote.classList.toggle('hidden', !needsDirect);
 }
 function specialUpdatesNow() { return MT.specialUpdates(ST.students, ST.special.sel); }
 function updateSpecialFoot() {
+  renderSpecialFilters();   // v17 — '❄️ 특강 있음(N)' 건수를 편집 중 선택값에 맞춰 즉시 갱신
   var ups = specialUpdatesNow();
   var withSp = 0, sum = 0;
   ST.students.forEach(function (s) { var w = specialWantOf(s.name); if (w > 0) { withSp++; sum += w; } });
@@ -1585,14 +1646,27 @@ function updateSpecialFoot() {
   b.disabled = ST.special.busy || ups.length === 0;
   b.textContent = ST.special.busy ? '저장하는 중…' : '저장하기';
 }
-/** 상단 전체 일괄 회차 — 지금 목록에 보이는 학생 전원에게 회차 × 50,000원 적용 */
+/** 상단 전체 일괄 회차 — 지금 필터·검색으로 보이는 학생 전원에게 회차 × 50,000원 적용 */
 function applySpecialBulk(n) {
   if (ST.special.busy) return;
+  var list = specialListStudents();
+  if (!list.length) { toast('지금 보이는 학생이 없습니다. 필터나 검색을 확인해 주세요.', true); return; }
   var k = Math.max(0, Math.round(Number(n) || 0));
   var amt = k * MT.SPECIAL_UNIT;
-  specialListStudents().forEach(function (s) { ST.special.sel[s.name] = amt; });
+  list.forEach(function (s) { ST.special.sel[s.name] = amt; });
   renderSpecialList();
-  toast('보이는 학생 ' + specialListStudents().length + '명에게 ' + MT.sessionChipLabel(k) + ' · ' + MT.fmtWon(amt) + ' 적용 — 저장하기를 누르면 저장됩니다.');
+  toast('보이는 학생 ' + list.length + '명에게 ' + MT.sessionChipLabel(k) + ' · ' + MT.fmtWon(amt) + ' 적용 — 저장하기를 누르면 저장됩니다.');
+}
+/** v17 — 행의 ✏️ 직접 버튼: 금액 직접 입력칸 펼치기/접기 (5만원 단위 아니면 자동으로 펼쳐진 상태 유지) */
+function specialToggleDirect(name) {
+  var open = MT.specialDirectOpen(ST.special.direct[name], specialWantOf(name));
+  ST.special.direct[name] = !open;
+  paintSpecialRow(name);
+  if (!open) {
+    var row = specialRowEl(name);
+    var inp = row ? row.querySelector('[data-spamtin]') : null;
+    if (inp) { try { inp.focus(); inp.select(); } catch (e) {} }
+  }
 }
 /** 학생별 회차 칸 입력 → 금액 = 회차 × 50,000원 자동 계산 */
 function specialSetSessions(name, raw) {
@@ -1607,6 +1681,7 @@ function specialSetAmount(name, raw) {
   var d = MT.digits(raw);
   var amt = MT.amountInt(d);
   ST.special.sel[name] = amt;
+  ST.special.direct[name] = true;   // 직접 입력 중에는 5만원 단위가 되어도 완료를 누를 때까지 입력칸 유지
   paintSpecialRow(name, 'amt');
   updateSpecialFoot();
 }
@@ -1892,17 +1967,30 @@ function bindEvents() {
     if (cl && !ST.binder.busy) hideModal('binderModal');
   });
 
-  // v16 — ❄️ 특강 일괄 입력 모달: 검색 · 전체 일괄 회차 · 학생별 회차/금액/± · 저장하기
+  // v16 — ❄️ 특강 일괄 입력 모달: 검색 · 전체 일괄 회차 · 학생별 회차/금액/± · 저장하기 / v17 — 필터 칩 · 직접 입력 펼침
   el('specialQ').addEventListener('input', function () { ST.special.q = el('specialQ').value; renderSpecialList(); });
   el('specialBulk').addEventListener('click', function (ev) {
     var b = ev.target.closest ? ev.target.closest('[data-spbulk]') : null;
     if (!b) return;
     applySpecialBulk(Number(b.getAttribute('data-spbulk')));
   });
-  el('specialList').addEventListener('click', function (ev) {
-    var b = ev.target.closest ? ev.target.closest('[data-spact="step"]') : null;
+  el('specialFilters').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-spf]') : null;
     if (!b) return;
-    specialStep(b.getAttribute('data-name'), Number(b.getAttribute('data-d')));
+    var grp = b.getAttribute('data-spf'), val = b.getAttribute('data-spfval') || '';
+    if (grp === 'teacher') ST.special.teacher = MT.parseTeacherPref(val);
+    else if (grp === 'school') ST.special.school = MT.parseSchoolPref(val);
+    else if (grp === 'view') ST.special.view = MT.parseSpecialView(val);
+    else return;
+    renderSpecialList();
+  });
+  el('specialList').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-spact]') : null;
+    if (!b) return;
+    var act = b.getAttribute('data-spact'), sname = b.getAttribute('data-name');
+    if (act === 'step') { specialStep(sname, Number(b.getAttribute('data-d'))); return; }
+    if (act === 'direct') { specialToggleDirect(sname); return; }
+    if (act === 'direct-close') { ST.special.direct[sname] = false; paintSpecialRow(sname); return; }
   });
   el('specialList').addEventListener('input', function (ev) {
     var t = ev.target;
