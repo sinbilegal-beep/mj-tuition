@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v15';
+  MT.APPVER = 'v16';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -338,12 +338,14 @@
     var total = 0;
     stus.forEach(function (stu, i) {
       if (i > 0) lines.push('');
-      var t = (stu.total != null && stu.total !== '') ? Number(stu.total) : MT.amountTotal(stu.fee, stu.unpaid, stu.binder);
+      var t = MT.studentTotal(stu);
       if (isFinite(t)) total += t;
       lines.push('▶ ' + String(stu.name || ''));
       lines.push('교육비: ' + MT.fmtWon(stu.fee));
       lines.push('미납: ' + MT.fmtWon(stu.unpaid));
       lines.push('바인더: ' + MT.fmtWon(stu.binder));
+      var spg = MT.specialGroupLine(stu.special);   // v16 — 특강 > 0 일 때만 한 줄
+      if (spg) lines.push(spg);
     });
     lines.push('');
     lines.push('---');
@@ -452,8 +454,10 @@
     lines.push('▶ 교육비: ' + MT.fmtWon(stu.fee));
     lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
     lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
+    var spLine = MT.specialLine(stu.special);   // v16 — 특강 > 0 일 때만 '▶ 특강(4회): 200,000원'
+    if (spLine) lines.push(spLine);
     lines.push('--------------------');
-    lines.push('✔ 합계: ' + MT.fmtWon(stu.total));
+    lines.push('✔ 합계: ' + MT.fmtWon(MT.studentTotal(stu)));
     lines.push('');
     lines.push(bank ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOBANK);
     if (bank) {
@@ -480,12 +484,14 @@
     var total = 0;
     stus.forEach(function (stu, i) {
       if (i > 0) lines.push('');
-      var t = (stu.total != null && stu.total !== '') ? Number(stu.total) : MT.amountTotal(stu.fee, stu.unpaid, stu.binder);
+      var t = MT.studentTotal(stu);
       if (isFinite(t)) total += t;
       lines.push('▶ ' + String(stu.name || ''));
       lines.push('교육비: ' + MT.fmtWon(stu.fee));
       lines.push('미납: ' + MT.fmtWon(stu.unpaid));
       lines.push('바인더: ' + MT.fmtWon(stu.binder));
+      var spg = MT.specialGroupLine(stu.special);   // v16 — 특강 > 0 일 때만
+      if (spg) lines.push(spg);
     });
     lines.push('');
     lines.push('---');
@@ -499,6 +505,90 @@
     lines.push('');
     lines.push(MT.REMINDER_CLOSING);
     return lines.join('\n');
+  };
+
+  /* ───── v16 · ❄️ 특강 금액 (월별 탭 H열 `특강` · 1회 50,000원 × 회차) ───── */
+  /** 특강 1회 금액 — 회차 × 50,000원 */
+  MT.SPECIAL_UNIT = 50000;
+  /** 특강 빠른 회차 칩 (0회 · 2회(10만) · 4회(20만) · 6회(30만) · 8회(40만) · 10회(50만)) */
+  MT.SPECIAL_SESSIONS = [0, 2, 4, 6, 8, 10];
+  /** 학생의 특강 금액(숫자, 없으면 0) — 서버 apiLoad 의 special */
+  MT.specialOf = function (s) {
+    if (!s) return 0;
+    var n = Number(s.special);
+    return (isFinite(n) && n > 0) ? Math.round(n) : 0;
+  };
+  /** 금액 → 회차 — 50,000원 단위로 나누어떨어지고 50,000원 이상일 때만 회차(양의 정수), 아니면 0 */
+  MT.specialSessions = function (amount) {
+    var n = MT.amountInt(amount);
+    if (n >= MT.SPECIAL_UNIT && n % MT.SPECIAL_UNIT === 0) return n / MT.SPECIAL_UNIT;
+    return 0;
+  };
+  /** 회차 → 금액 (회차 × 50,000원) */
+  MT.specialFromSessions = function (n) {
+    var k = Math.max(0, Math.round(Number(n) || 0));
+    return k * MT.SPECIAL_UNIT;
+  };
+  /** 빠른 회차 칩 글자: 0 → '0회', 2 → '2회(10만)', 4 → '4회(20만)', 10 → '10회(50만)' */
+  MT.sessionChipLabel = function (n) {
+    var k = Math.max(0, Math.round(Number(n) || 0));
+    if (k === 0) return '0회';
+    var man = k * MT.SPECIAL_UNIT / 10000;
+    return k + '회(' + man + '만)';
+  };
+  /** 특강 라벨 — 50,000원 단위면 '특강 (4회)', 아니면 '특강' */
+  MT.specialLabel = function (amount) {
+    var n = MT.specialSessions(amount);
+    return n ? ('특강 (' + n + '회)') : '특강';
+  };
+  /** 일반·리마인드 문자 줄: '▶ 특강(4회): 200,000원' / '▶ 특강: 123,456원' — 0원이면 빈 문자열(줄 없음) */
+  MT.specialLine = function (amount) {
+    var v = MT.amountInt(amount);
+    if (!v) return '';
+    var n = MT.specialSessions(v);
+    return '▶ 특강' + (n ? '(' + n + '회)' : '') + ': ' + MT.fmtWon(v);
+  };
+  /** 형제 합본 학생 블록 줄: '특강(4회): 200,000원' / '특강: 123,456원' — 0원이면 빈 문자열 */
+  MT.specialGroupLine = function (amount) {
+    var v = MT.amountInt(amount);
+    if (!v) return '';
+    var n = MT.specialSessions(v);
+    return '특강' + (n ? '(' + n + '회)' : '') + ': ' + MT.fmtWon(v);
+  };
+  /** 특강이 있는(특강 > 0) 학생 수 */
+  MT.specialCount = function (students) {
+    var n = 0;
+    (students || []).forEach(function (s) { if (s && s.name && MT.specialOf(s) > 0) n++; });
+    return n;
+  };
+  /** 학생들의 특강 금액 합 */
+  MT.specialSum = function (students) {
+    var sum = 0;
+    (students || []).forEach(function (s) { if (s && s.name) sum += MT.specialOf(s); });
+    return sum;
+  };
+  /** 학생 합계 — total 값이 있으면 그대로, 없으면 교육비+미납액+바인더+특강 */
+  MT.studentTotal = function (s) {
+    s = s || {};
+    if (s.total != null && s.total !== '') return Number(s.total) || 0;
+    return MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
+  };
+  /** ❄️ 특강 일괄 입력 초기 선택값 { 이름: 현재 특강 금액 } */
+  MT.specialSelInit = function (students) {
+    var sel = {};
+    (students || []).forEach(function (s) { if (s && s.name) sel[s.name] = MT.specialOf(s); });
+    return sel;
+  };
+  /** 현재 저장값과 선택값이 다른 학생만 [{ student, amount }] 로 (변경 학생만 일괄 저장) */
+  MT.specialUpdates = function (students, sel) {
+    var out = [];
+    (students || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      if (!sel || !Object.prototype.hasOwnProperty.call(sel, s.name)) return;
+      var want = MT.amountInt(sel[s.name]);
+      if (want !== MT.specialOf(s)) out.push({ student: s.name, amount: want });
+    });
+    return out;
   };
 
   /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */
@@ -669,9 +759,9 @@
     return (isFinite(n) && n > 0) ? n : 0;
   };
 
-  /** 금액 합계 = 교육비 + 미납액 + 바인더 */
-  MT.amountTotal = function (fee, unpaid, binder) {
-    return MT.amountInt(fee) + MT.amountInt(unpaid) + MT.amountInt(binder);
+  /** 금액 합계 = 교육비 + 미납액 + 바인더 + 특강(v16 · special 생략 시 0) */
+  MT.amountTotal = function (fee, unpaid, binder, special) {
+    return MT.amountInt(fee) + MT.amountInt(unpaid) + MT.amountInt(binder) + MT.amountInt(special);
   };
 
   /** 마무리 인사말 기본값 — 설정에 값이 없을 때 문자 맨 마지막에 붙습니다 (빈 문자열로 저장하면 안 붙음) */
@@ -818,8 +908,10 @@
     lines.push('▶ 교육비: ' + MT.fmtWon(stu.fee));
     lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
     lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
+    var spLine = MT.specialLine(stu.special);   // v16 — 특강 > 0 일 때만 '▶ 특강(4회): 200,000원'
+    if (spLine) lines.push(spLine);
     lines.push('--------------------');
-    lines.push('✔ 합계: ' + MT.fmtWon(stu.total));
+    lines.push('✔ 합계: ' + MT.fmtWon(MT.studentTotal(stu)));
     var contents = [];
     (o.templates || []).forEach(function (t) {
       var c = String(t && t.content != null ? t.content : '').trim();

@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=15">
+<link rel="stylesheet" href="css/app.css?v=16">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v15</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v16</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -32,7 +32,7 @@
       <div class="brand">
         <div class="logo">₩</div>
         <div class="title">엠앤제이 교육비 문자</div>
-        <span class="ver" id="hdrVer">v15</span>
+        <span class="ver" id="hdrVer">v16</span>
         <div class="hmeta"><span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
       </div>
       <div class="topbtns">
@@ -40,6 +40,7 @@
         <div id="adminMenu" class="menu hidden" role="menu" aria-label="관리 메뉴">
           <button id="btnRoster" class="mi" type="button" role="menuitem" title="현재 명단 보기 · 제외 · 직접 추가 · 진도관리앱에서 불러오기 · 다시 넣기">👥 명단 관리</button>
           <button id="btnBinder" class="mi" type="button" role="menuitem" title="여러 학생의 바인더 5,000원을 한 화면에서 체크해 한 번에 저장">📒 바인더 관리</button>
+          <button id="btnSpecial" class="mi" type="button" role="menuitem" title="여러 학생의 특강 회차·금액을 한 화면에서 입력해 한 번에 저장">❄️ 특강 일괄 입력</button>
           <button id="btnTpl" class="mi" type="button" role="menuitem">📢 공지사항 관리</button>
           <button id="btnSet" class="mi" type="button" role="menuitem">⚙️ 설정</button>
           <hr class="msep">
@@ -202,6 +203,24 @@
   </div>
 </div>
 
+<!-- ───────── ❄️ 특강 일괄 입력 (회차 × 50,000원) ───────── -->
+<div id="specialModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="specialTitle">
+  <div class="sheet wide">
+    <div class="mhead"><h2 id="specialTitle">❄️ 특강 일괄 입력</h2><button class="x" type="button" data-close="specialModal" aria-label="닫기">✕</button></div>
+    <p class="mdesc"><b id="specialMonth">-</b> 교육비 명단 <b id="specialCount">0</b>명입니다. 특강은 <b>1회 50,000원</b>이라 회차를 입력하면 금액(<b>회차 × 50,000원</b>)이 자동 계산되고, 금액을 직접 고쳐도 됩니다. 바꾼 학생만 <b>저장하기</b>로 시트 H열(<b>특강</b>)에 한 번에 저장됩니다.</p>
+    <div class="spbulk">
+      <span class="rlab">전체 일괄</span>
+      <div id="specialBulk" class="chips spbulkchips" role="group" aria-label="보이는 학생 전체에 적용할 회차"></div>
+    </div>
+    <input id="specialQ" class="search rsearch" type="search" placeholder="학생 이름·초성 검색" aria-label="특강 명단 검색">
+    <div id="specialList" class="rlist splist"></div>
+    <div class="mfoot spfoot">
+      <span id="specialInfo" class="impinfo">변경 0명</span>
+      <button id="specialSave" class="btn primary" type="button" disabled>저장하기</button>
+    </div>
+  </div>
+</div>
+
 <!-- ───────── 👨‍👩‍👧 형제·자매에게 보내기 (같은 연락처 · 따로/함께 선택) ───────── -->
 <div id="sibModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sibTitle">
   <div class="sheet sibsheet">
@@ -247,7 +266,7 @@
   </div>
 </div>
 
-<script src="js/core.js?v=15"></script>
-<script src="js/app.js?v=15"></script>
+<script src="js/core.js?v=16"></script>
+<script src="js/app.js?v=16"></script>
 </body>
 </html>
