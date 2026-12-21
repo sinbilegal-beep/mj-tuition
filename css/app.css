@@ -702,6 +702,7 @@ body.bulkopen .toast { bottom: 86px; }
   .statsbar { padding: 4px 8px; font-size: 10px; }
   .statsbar .sb-remind { padding: 0 6px; font-size: 9.5px; margin-left: 0; }
   .statsbar .sb-spbtn { padding: 0 6px; font-size: 9.5px; }
+  .statsbar .sbsep { font-size: 0; margin: 0 3px; }
   .aespecial .spchip { min-height: 28px; padding: 0 7px; font-size: 11.5px; }
   .aerow.spctl .lab { flex-basis: 42px; }
   .anum.sessnum { width: 46px; flex-basis: 46px; }
