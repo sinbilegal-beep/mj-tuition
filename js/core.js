@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v20';
+  MT.APPVER = 'v21';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -211,13 +211,14 @@
   /* ───── v12 · 발송/미납 요약 바 · 공지 일괄 변경 ───── */
   /** 발송/미납 요약 바 집계 — 인자로 받은 학생 목록(지금 화면에 보이는 목록) 기준.
    *  → { count: N, total: 총 청구(합계 합), sent: 보냄 N, unsent: 미발송 N, unpaid: 미납 있음 N, unpaidSum: 미납액+바인더 합 } */
-  MT.stats = function (students, logMap, mode) {
+  MT.stats = function (students, logMap, mode, include) {
     var md = (mode == null) ? 'combined' : MT.parseBillMode(mode);   // v20 — mode 생략은 기존(합산) 그대로
     var out = { count: 0, total: 0, sent: 0, unsent: 0, unpaid: 0, unpaidSum: 0 };
     (students || []).forEach(function (s) {
       if (!s || !s.name) return;
       out.count++;
-      var tot = MT.modeTotal(s, md);
+      var inc = (md === 'regular') && MT.includeHas(include, s.name);   // v21 — 정규 모드 학생별 특강 포함 반영
+      var tot = MT.modeTotalFor(s, md, inc);
       if (isFinite(tot)) out.total += tot;
       if (MT.statusOf(logMap && logMap[s.name]) === '보냄') out.sent++; else out.unsent++;
       if (MT.hasUnpaid(s)) {
@@ -359,13 +360,14 @@
     var total = 0;
     stus.forEach(function (stu, i) {
       if (i > 0) lines.push('');
-      var t = MT.modeTotal(stu, mode);   // v20 — regular: 교육비+미납+바인더 · combined: 전체(특강 포함)
+      var inc = (mode === 'regular') && MT.includeHas(o.includeSpecial, stu.name);   // v21 — 정규 모드에서 이 학생만 특강 포함
+      var t = MT.modeTotalFor(stu, mode, inc);   // v20 — regular: 교육비+미납+바인더 · combined: 전체(특강 포함) · v21 — regular+포함: 특강 더함
       if (isFinite(t)) total += t;
       lines.push('▶ ' + String(stu.name || ''));
       lines.push('교육비: ' + MT.fmtWon(stu.fee));
       lines.push('미납: ' + MT.fmtWon(stu.unpaid));
       lines.push('바인더: ' + MT.fmtWon(stu.binder));
-      var spg = (mode === 'combined') ? MT.specialGroupLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 한 줄
+      var spg = (mode === 'combined' || inc) ? MT.specialGroupLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 한 줄 · v21 — 정규라도 이 학생 특강 포함이면
       if (spg) lines.push(spg);
     });
     lines.push('');
@@ -429,10 +431,10 @@
       var selSp = (ctx.templates || []).filter(function (t) { return idsSp.indexOf(String(t.id)) >= 0; });
       return MT.buildSpecialGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: selSp, memoMap: memoMap });
     }
-    if (ctx.remind) return MT.buildReminderGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, mode: mode });
+    if (ctx.remind) return MT.buildReminderGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, mode: mode, includeSpecial: ctx.includeSpecial });   // v21 — 특강 포함 맵 전달
     var ids = MT.groupNoticeIds(names, ctx.logMap, ctx.templates);
     var sel = (ctx.templates || []).filter(function (t) { return ids.indexOf(String(t.id)) >= 0; });
-    return MT.buildGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: sel, memoMap: memoMap, mode: mode });
+    return MT.buildGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: sel, memoMap: memoMap, mode: mode, includeSpecial: ctx.includeSpecial });
   };
 
   /* ───── v15 · 💰 입금완료 체크 · 🔔 미납자 리마인드 문자 모드 ───── */
@@ -498,10 +500,11 @@
     lines.push('▶ 교육비: ' + MT.fmtWon(stu.fee));
     lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
     lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
-    var spLine = (mode === 'combined') ? MT.specialLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 '▶ 특강(4회): 200,000원'
+    var inc = (mode === 'regular') && !!o.includeSpecial;   // v21 — 정규 모드 + 이 학생 특강 포함
+    var spLine = (mode === 'combined' || inc) ? MT.specialLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 '▶ 특강(4회): 200,000원' · v21 — 정규 포함 시
     if (spLine) lines.push(spLine);
     lines.push('--------------------');
-    lines.push('✔ 합계: ' + MT.fmtWon(MT.modeTotal(stu, mode)));
+    lines.push('✔ 합계: ' + MT.fmtWon(MT.modeTotalFor(stu, mode, inc)));
     lines.push('');
     lines.push(bank ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOBANK);
     if (bank) {
@@ -529,13 +532,14 @@
     var total = 0;
     stus.forEach(function (stu, i) {
       if (i > 0) lines.push('');
-      var t = MT.modeTotal(stu, mode);
+      var inc = (mode === 'regular') && MT.includeHas(o.includeSpecial, stu.name);   // v21 — 정규 모드에서 이 학생만 특강 포함
+      var t = MT.modeTotalFor(stu, mode, inc);
       if (isFinite(t)) total += t;
       lines.push('▶ ' + String(stu.name || ''));
       lines.push('교육비: ' + MT.fmtWon(stu.fee));
       lines.push('미납: ' + MT.fmtWon(stu.unpaid));
       lines.push('바인더: ' + MT.fmtWon(stu.binder));
-      var spg = (mode === 'combined') ? MT.specialGroupLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만
+      var spg = (mode === 'combined' || inc) ? MT.specialGroupLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 · v21 — 정규라도 이 학생 특강 포함이면
       if (spg) lines.push(spg);
     });
     lines.push('');
@@ -842,14 +846,19 @@
     o = o || {};
     var st = o.settings || {};
     var stu = o.student || {};
+    var inc = !!o.includeSpecial;   // v21 — 이 학생만 정규 문자에 특강비 포함
     var lines = [];
     lines.push(String(stu.name || '') + ' 학생의 교육비 및 공지사항입니다.');
     lines.push('');
     lines.push('▶ 교육비: ' + MT.fmtWon(stu.fee));
     lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
     lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
+    if (inc) {
+      var spLine = MT.specialLine(stu.special);   // v21 — 특강 포함일 때만 '▶ 특강(9회): 450,000원'
+      if (spLine) lines.push(spLine);
+    }
     lines.push('--------------------');
-    lines.push('✔ 합계: ' + MT.fmtWon(MT.regularTotal(stu)));
+    lines.push('✔ 합계: ' + MT.fmtWon(MT.regularTotalFor(stu, inc)));
     var memo = String(o.memo || '').trim();
     var contents = [];
     (o.templates || []).forEach(function (t) {
@@ -975,6 +984,48 @@
       lines.push(greeting);
     }
     return lines.join('\n');
+  };
+
+  /* ───── v21 · 학생별 ❄️ 특강 포함 토글 (정규 모드) · ✅ 발송완료 표시 ───── */
+  /** 특강 포함 상태 저장 키 (localStorage) — '{월}|{이름}' → true */
+  MT.INCLUDE_KEY = 'mjt_include_special_v1';
+  /** 특강 포함 상태 맵 키: '{월}|{이름}' (예: 12월|학생A) */
+  MT.includeKey = function (month, name) { return String(month == null ? '' : month) + '|' + String(name == null ? '' : name); };
+  /** 저장된 JSON 문자열/객체 → { '{월}|{이름}': true } (망가졌으면 빈 객체) */
+  MT.parseIncludeMap = function (raw) {
+    var o = null;
+    try { o = (typeof raw === 'string') ? JSON.parse(raw) : raw; } catch (e) { o = null; }
+    var out = {};
+    if (!o || typeof o !== 'object') return out;
+    for (var k in o) { if (Object.prototype.hasOwnProperty.call(o, k) && o[k]) out[k] = true; }
+    return out;
+  };
+  /** 그 달 그 학생의 특강 포함 여부 (맵 기준) */
+  MT.isIncluded = function (map, month, name) { return !!(map && map[MT.includeKey(month, name)]); };
+  /** include(이름→true 맵 또는 함수) 기준 이 학생 포함 여부 — messageFor/groupMessageFor 에 넘기는 includeSpecial 인자 */
+  MT.includeHas = function (include, name) {
+    if (!include) return false;
+    if (typeof include === 'function') return !!include(name);
+    return !!include[name];
+  };
+  /** v21 — 정규 모드 학생의 최종 합계: 특강 포함이면 regularTotal + special */
+  MT.regularTotalFor = function (s, included) { return MT.regularTotal(s) + (included ? MT.specialOf(s) : 0); };
+  /** v21 — 모드별 학생 합계 + 학생별 특강 포함: regular+included → regularTotal+special · 그 외는 v20 modeTotal 그대로 */
+  MT.modeTotalFor = function (s, mode, included) {
+    var md = MT.parseBillMode(mode);
+    if (md === 'regular') return MT.regularTotalFor(s, included);
+    return MT.modeTotal(s, mode);
+  };
+  /** v21 — 정규 모드에서 특강이 있으면서 포함된 학생 수 */
+  MT.includedSpecialCount = function (students, include) {
+    var n = 0;
+    (students || []).forEach(function (s) { if (s && s.name && MT.specialOf(s) > 0 && MT.includeHas(include, s.name)) n++; });
+    return n;
+  };
+  /** v21 — 카드 토글 버튼 글자: 꺼짐 '❄️ 특강 별도 450,000원 · 포함하기' · 켜짐 '✅ ❄️ 특강 포함됨 450,000원' */
+  MT.specialToggleLabel = function (amount, on) {
+    var v = MT.amountInt(amount);
+    return on ? ('✅ ❄️ 특강 포함됨 ' + MT.fmtWon(v)) : ('❄️ 특강 별도 ' + MT.fmtWon(v) + ' · 포함하기');
   };
 
   /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */
@@ -1344,10 +1395,11 @@
     if (mode === 'special') {
       return MT.buildSpecialMessage({ settings: ctx.settings, month: ctx.month, student: student, templates: sel, memo: log ? log.memo : '' });
     }
+    var inc = (mode === 'regular') && MT.includeHas(ctx.includeSpecial, student.name);   // v21 — 학생별 특강 포함
     if (ctx.remind) {
-      return MT.buildReminderMessage({ settings: ctx.settings, month: ctx.month, student: student, mode: mode });
+      return MT.buildReminderMessage({ settings: ctx.settings, month: ctx.month, student: student, mode: mode, includeSpecial: inc });
     }
-    var opts = { settings: ctx.settings, month: ctx.month, student: student, templates: sel, memo: log ? log.memo : '' };
+    var opts = { settings: ctx.settings, month: ctx.month, student: student, templates: sel, memo: log ? log.memo : '', includeSpecial: inc };
     if (mode === 'regular') return MT.buildRegularMessage(opts);
     return MT.buildMessage(opts);
   };

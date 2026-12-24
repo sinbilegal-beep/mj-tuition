@@ -21,7 +21,8 @@ var ST = {
   billMode: 'regular',               // v20 — 문자 발송 모드('regular' 정규 | 'special' ❄️ 특강 | 'combined' 합산) · 첫 진입은 항상 정규(안전 기본값 · localStorage 저장 안 함)
   addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
   imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false },   // v7 — 진도관리앱에서 불러오기 상태
-  customText: {}   // v18 — 문자 미리보기 직접 수정본 (세션 메모리 전용 · 시트·서버 저장 안 함 · key: 'single:이름' | 'group:이름1,이름2')
+  customText: {},  // v18 — 문자 미리보기 직접 수정본 (세션 메모리 전용 · 시트·서버 저장 안 함 · key: 'single:이름' | 'group:이름1,이름2')
+  includeSpecial: {}   // v21 — 정규 모드 학생별 ❄️ 특강 포함 토글 (localStorage mjt_include_special_v1 · 키 '{월}|{이름}')
 };
 var memoTimers = {};
 
@@ -231,13 +232,50 @@ function phoneOf(name) {
   return '';
 }
 function ctx() {
-  return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts, students: ST.students, remind: !!ST.remind, mode: ST.billMode };
+  return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts, students: ST.students, remind: !!ST.remind, mode: ST.billMode, includeSpecial: includeForCtx };
+}
+
+/* ───────────────────────── v21 · 학생별 ❄️ 특강 포함 토글 (정규 모드) ───────────────────────── */
+/** localStorage mjt_include_special_v1 에서 월·학생별 특강 포함 상태를 읽습니다 (없거나 망가지면 {}) */
+function includeLoad() {
+  var raw = null;
+  try { raw = localStorage.getItem(MT.INCLUDE_KEY); } catch (e) {}
+  ST.includeSpecial = MT.parseIncludeMap(raw);
+}
+function includeSave() {
+  try { localStorage.setItem(MT.INCLUDE_KEY, JSON.stringify(ST.includeSpecial || {})); } catch (e) {}
+}
+/** 지금 보는 달에서 이 학생의 특강 포함 여부 (정규 모드 카드 토글) */
+function includeOn(name) { return MT.isIncluded(ST.includeSpecial, ST.month, name); }
+/** ctx().includeSpecial 로 넘기는 판정 함수 — 정규 모드에서 토글이 켜진 학생만 특강을 합계·문자에 포함 */
+function includeForCtx(name) { return ST.billMode === 'regular' && includeOn(name); }
+/** 학생 카드의 ❄️ 특강 포함 토글 — 정규 모드에서 special > 0 인 학생만. 즉시 그 학생의 합계·금액 줄·문자·리마인드·형제 합본에 반영 */
+function toggleIncludeSpecial(name) {
+  if (ST.billMode !== 'regular') return;
+  var s = studentByName(name);
+  if (!s || MT.specialOf(s) <= 0) return;
+  var k = MT.includeKey(ST.month, name);
+  var next = !ST.includeSpecial[k];
+  if (next) ST.includeSpecial[k] = true; else delete ST.includeSpecial[k];
+  includeSave();
+  bumpWrite();
+  paintCard(name); updateSummary(); cacheNow();
+  toast(name + ' 학생 — ' + (next ? ('❄️ 특강 ' + MT.fmtWon(MT.specialOf(s)) + '을 정규 문자에 포함했습니다. 합계 ' + MT.fmtWon(MT.regularTotalFor(s, true))) : '특강비를 정규 문자에서 뺐습니다.'));
 }
 
 /* ───────────────────────── v18/v20 · 문자 미리보기 직접 수정 (세션 메모리 전용) ───────────────────────── */
-/** 직접 수정본 키 — 발송 모드별로 따로 보관: '{mode}|single:이름' · '{mode}|group:이름1,이름2' (정규·특강·합산 수정본이 섞이지 않음) */
-function customSingleKey(name) { return ST.billMode + '|single:' + name; }
-function customGroupKey(names) { return ST.billMode + '|group:' + (names || []).join(','); }
+/** v21 — 직접 수정본 키의 모드 토큰: 정규 모드에서 특강 포함이 켜진 학생이 있으면 '+sp(이름…)' 를 붙여 포함/미포함 수정본이 섞이지 않음 */
+function customModeToken(names) {
+  var tok = ST.billMode;
+  if (ST.billMode === 'regular') {
+    var inc = (names || []).filter(function (n) { return includeOn(n); });
+    if (inc.length) tok += '+sp(' + inc.join(',') + ')';
+  }
+  return tok;
+}
+/** 직접 수정본 키 — 발송 모드별로 따로 보관: '{mode}|single:이름' · '{mode}|group:이름1,이름2' (정규·특강·합산 수정본이 섞이지 않음 · v21 — 정규 특강 포함 여부도 키에 포함) */
+function customSingleKey(name) { return customModeToken([name]) + '|single:' + name; }
+function customGroupKey(names) { return customModeToken(names || []) + '|group:' + (names || []).join(','); }
 /** 직접 수정본이 있으면 그 텍스트(문자열), 없으면 null (빈 문자열로 고친 경우도 수정본으로 인정) */
 function customGet(key) {
   return Object.prototype.hasOwnProperty.call(ST.customText, key) ? ST.customText[key] : null;
@@ -282,7 +320,7 @@ function syncCardPreview(name) {
   var smsOld = card.querySelector('[data-act="sms"]');
   if (smsOld) {
     var wrap = document.createElement('span');
-    wrap.innerHTML = smsControlHtml(name, phoneOf(name), msg);
+    wrap.innerHTML = smsControlHtml(name, phoneOf(name), msg, MT.statusOf(ST.logMap[name]) === '보냄');
     smsOld.parentNode.replaceChild(wrap.firstChild, smsOld);
   }
   fitPvInput(card.querySelector('[data-pvtext]'));
@@ -343,11 +381,21 @@ function tplChipsHtml(name, ids) {
   }).join('');
 }
 
-function smsControlHtml(name, phone, msg) {
+function smsControlHtml(name, phone, msg, sent) {
   if (MT.digits(phone)) {
-    return '<a class="btn send" data-act="sms" data-name="' + MT.esc(name) + '" href="' + MT.esc(MT.smsHref(phone, msg, MT.isIOS(navigator.userAgent))) + '">📱 문자 보내기</a>';
+    // v21 — 보낸 학생은 차분한 회색 톤의 '📱 다시 보내기' (클릭은 가능 · 실수로 두 번 누르는 일 방지)
+    return '<a class="btn send' + (sent ? ' resend' : '') + '" data-act="sms" data-name="' + MT.esc(name) + '" href="' + MT.esc(MT.smsHref(phone, msg, MT.isIOS(navigator.userAgent))) + '">' + (sent ? '📱 다시 보내기' : '📱 문자 보내기') + '</a>';
   }
   return '<button class="btn send off" type="button" data-act="sms" data-name="' + MT.esc(name) + '" title="연락처를 먼저 입력해 주세요">📱 문자 보내기</button>';
+}
+/** v21 — 보냄/미발송 토글 버튼: 보낸 학생은 선명한 '✅ 보냄 체크 해제' (딤 처리에서 빠짐 · 실수 해제 쉬움) */
+function sentToggleBtnHtml(name, sent) {
+  return '<button class="btn ghost' + (sent ? ' sentundo' : '') + '" type="button" data-act="toggle" data-name="' + MT.esc(name) + '" title="' + (sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시') + '">' + (sent ? '✅ 보냄 체크 해제' : '⬜ 보냄 체크') + '</button>';
+}
+/** v21 — 정규 모드 카드 금액 박스 안의 ❄️ 특강 포함 토글 버튼 (특강 별도/포함됨) */
+function specialToggleHtml(s, sp, inc) {
+  var name = s.name;
+  return '<div class="fee spside" data-feewrap="spside"><button type="button" class="sptoggle' + (inc ? ' on' : '') + '" data-act="inctoggle" data-name="' + MT.esc(name) + '" aria-pressed="' + (inc ? 'true' : 'false') + '" title="' + (inc ? '누르면 이 학생의 특강비를 정규 문자에서 뺍니다' : '누르면 이 학생만 정규 문자에 특강비를 포함합니다') + '">' + MT.esc(MT.specialToggleLabel(sp, inc)) + '</button></div>';
 }
 
 function feeCell(label, val, cls, key) {
@@ -369,9 +417,13 @@ function feesHtml(s) {
     return hSp;
   }
   if (mode === 'regular') {
-    var reg = MT.regularTotal(s);
+    var inc = includeOn(s.name);   // v21 — 학생별 특강 포함 토글 (그 학생만 특강비가 합계·문자에 포함)
+    var reg = MT.regularTotalFor(s, inc && sp > 0);
     var h = feeCell('교육비', s.fee, '', 'fee') + feeCell('미납액', s.unpaid, s.unpaid > 0 ? 'warn' : '', 'unpaid') + feeCell('바인더', s.binder, s.binder > 0 ? 'warn' : '', 'binder') + feeCell('합계', reg, 'sum', 'total');
-    if (sp > 0) h += '<div class="fee spside" data-feewrap="spside"><span class="spsidechip">❄️ 특강 별도 ' + MT.fmtWon(sp) + '</span></div>';
+    if (sp > 0) {
+      if (inc) h += '<div class="fee special" data-feewrap="special"><span>❄️ ' + MT.esc(MT.specialLabel(sp)) + '</span><b data-fee="special">' + MT.fmtWon(sp) + '</b></div>';
+      h += specialToggleHtml(s, sp, inc);
+    }
     return h;
   }
   var hC = feeCell('교육비', s.fee, '', 'fee') + feeCell('미납액', s.unpaid, s.unpaid > 0 ? 'warn' : '', 'unpaid') + feeCell('바인더', s.binder, s.binder > 0 ? 'warn' : '', 'binder') + feeCell('합계', s.total, 'sum', 'total');
@@ -384,7 +436,9 @@ function badgesHtml(s, name) {
   var sent = MT.statusOf(log) === '보냄';
   var paid = MT.isPaid(s);
   var mode = ST.billMode;
-  var stBadge = '<span class="badge st ' + (sent ? 'sent' : 'unsent') + '" data-badge="st">' + (sent ? ('보냄 ✅' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '')) : '미발송') + '</span>';
+  var stBadge = sent
+    ? '<span class="badge st sent" data-badge="st">✅ 발송완료' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '') + '</span>'
+    : '<span class="badge st unsent" data-badge="st">미발송</span>';   // v21 — 보낸 학생은 눈에 띄는 ✅ 발송완료 배지
   if (mode === 'special') {
     var sp = MT.specialOf(s);
     var hs = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(sp) + '</span>';
@@ -392,9 +446,11 @@ function badgesHtml(s, name) {
     return hs + stBadge;
   }
   if (mode === 'regular') {
-    var hr = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(MT.regularTotal(s)) + '</span>';
+    var incR = includeOn(name) && MT.specialOf(s) > 0;   // v21 — 이 학생만 특강 포함
+    var hr = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(MT.regularTotalFor(s, incR)) + '</span>';
     if (s.unpaid > 0) hr += '<span class="badge unpaid" data-badge="unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
     if (s.binder > 0) hr += '<span class="badge binder" data-badge="binder">바인더 ' + MT.fmtWon(s.binder) + '</span>';
+    if (incR) hr += '<span class="badge special" data-badge="special">❄️ ' + MT.esc(MT.specialLabel(MT.specialOf(s))) + '</span>';
     if (paid) hr += '<span class="badge paid" data-badge="paid">💰 입금완료</span>';
     return hr + stBadge;
   }
@@ -498,9 +554,9 @@ function cardHtml(s) {
       '<button class="pvmore" type="button" data-act="pv">펼치기 ▾</button>' +
     '</div>' +
     '<div class="cacts">' +
-      smsControlHtml(name, phone, msg) +
+      smsControlHtml(name, phone, msg, sent) +
       '<button class="btn" type="button" data-act="copy" data-name="' + MT.esc(name) + '">📋 문구 복사</button>' +
-      '<button class="btn ghost" type="button" data-act="toggle" data-name="' + MT.esc(name) + '" title="' + (sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시') + '">' + (sent ? '보냄 ✅' : '⬜ 보냄 체크') + '</button>' +
+      sentToggleBtnHtml(name, sent) +
       paidBtnHtml(name, MT.isPaid(s)) +   // v15 — 💰 입금완료 토글
     '</div>' +
   '</article>';
@@ -650,14 +706,15 @@ function paintCard(name) {
   var smsOld = card.querySelector('[data-act="sms"]');
   if (smsOld) {
     var wrap = document.createElement('span');
-    wrap.innerHTML = smsControlHtml(name, phone, msg);
+    wrap.innerHTML = smsControlHtml(name, phone, msg, sent);
     var fresh = wrap.firstChild;
     smsOld.parentNode.replaceChild(fresh, smsOld);
   }
   var tg = card.querySelector('[data-act="toggle"]');
   if (tg) {
-    tg.textContent = sent ? '보냄 ✅' : '⬜ 보냄 체크';
-    tg.title = sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시';
+    var tw = document.createElement('span');
+    tw.innerHTML = sentToggleBtnHtml(name, sent);
+    tg.parentNode.replaceChild(tw.firstChild, tg);
   }
   var mi = card.querySelector('.memo');
   if (mi && document.activeElement !== mi && mi.value !== memo) mi.value = memo;
@@ -812,7 +869,11 @@ function renderModeBar() {
   var note = el('modeNote');
   if (note) {
     var txt = MT.BILL_MODE_NOTES[mode] || '';
-    if (mode === 'regular') txt = '🟢 ' + txt + (n > 0 ? ' · 특강 ' + n + '명 별도' : '');
+    if (mode === 'regular') {
+      var incN = MT.includedSpecialCount(ST.students, includeForCtx);   // v21 — 특강 포함 토글이 켜진 학생 수
+      var sepN = n - incN;
+      txt = '🟢 ' + txt + (sepN > 0 ? ' · 특강 ' + sepN + '명 별도' : '') + (incN > 0 ? ' · 특강 포함 ' + incN + '명' : '');
+    }
     else if (mode === 'special') txt = '❄️ ' + txt + (n > 0 ? '' : ' · 특강 금액 없음');
     else txt = '➕ ' + txt;
     note.textContent = txt;
@@ -845,7 +906,7 @@ function updateStatsBar() {
   if (!ST.month) { box.innerHTML = ''; box.classList.add('hidden'); return; }
   var mode = ST.billMode;
   var shown = MT.filterStudents(baseStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
-  var s = MT.stats(shown, ST.logMap, mode);
+  var s = MT.stats(shown, ST.logMap, mode, includeForCtx);
   var sep = '<span class="sbsep"> · </span>';
   var scope = MT.rosterScopeLabel(ST.teacher, ST.school);
   var filterName = (ST.filter === '전체') ? '전체' : MT.filterChipLabel(ST.filter);
@@ -867,6 +928,19 @@ function updateStatsBar() {
   box.classList.remove('sb-mode-special');
   var pc = MT.paidCounts(shown);
   var spCount = MT.specialCount(shown);   // v16 — 특강 > 0 인 학생 수 (1명 이상일 때만 표시)
+  // v21 — 정규 모드: 특강 포함 토글이 켜진 학생(incShown)과 아직 별도인 학생(sepShown)을 나눠 표시
+  var incShown = (mode === 'regular') ? MT.includedSpecialCount(shown, includeForCtx) : 0;
+  var sepShown = spCount - incShown;
+  var spItemText = '';
+  if (spCount > 0) {
+    if (mode === 'regular') {
+      if (sepShown > 0 && incShown > 0) spItemText = '특강 별도 ' + sepShown + '명 · 포함 ' + incShown + '명';
+      else if (sepShown > 0) spItemText = '특강 별도 ' + sepShown + '명';
+      else if (incShown > 0) spItemText = '특강 포함 ' + incShown + '명';
+    } else {
+      spItemText = '특강 ' + spCount + '명';
+    }
+  }
   var remind = !!ST.remind;
   var totalLabel = (mode === 'regular') ? '정규 합계' : '총 청구';
   box.innerHTML =
@@ -874,7 +948,7 @@ function updateStatsBar() {
     '<span class="sb-item" data-sb="total">' + totalLabel + ' <b>' + MT.fmtWon(s.total) + '</b></span>' + sep +
     sentHtml + sep + unsentHtml + sep +
     '<span class="sb-item sb-unpaid' + (s.unpaid > 0 ? ' on' : '') + '" data-sb="unpaid">미납 <b>' + s.unpaid + '명</b>(' + MT.fmtWon(s.unpaidSum) + ')</span>' + sep +
-    (spCount > 0 ? '<span class="sb-item sb-special on" data-sb="special">' + (mode === 'regular' ? '특강 별도 ' : '특강 ') + '<b>' + spCount + '명</b></span>' + sep : '') +
+    (spItemText ? '<span class="sb-item sb-special on" data-sb="special">' + MT.esc(spItemText) + '</span>' + sep : '') +
     '<span class="sb-item sb-notpaid' + (pc.notPaid > 0 ? ' on' : '') + '" data-sb="notpaid">미입금 <b>' + pc.notPaid + '명</b></span>' + sep +
     spBtn + sep +
     '<button type="button" class="sb-remind' + (remind ? ' on' : '') + '" data-sbact="remind" aria-pressed="' + (remind ? 'true' : 'false') + '" title="입금완료 체크가 안 된 미입금 학생만 추려서 미납 재안내(리마인드) 문구로 보냅니다">🔔 리마인드 모드</button>';
@@ -2550,6 +2624,7 @@ function bindEvents() {
       return;
     }
     if (act === 'paid') { togglePaid(name); return; }   // v15 — 💰 입금완료 토글
+    if (act === 'inctoggle') { toggleIncludeSpecial(name); return; }   // v21 — 학생별 ❄️ 특강 포함 토글 (정규 모드)
     if (act === 'sms') {
       var phone = phoneOf(name);
       if (!MT.digits(phone)) { ev.preventDefault(); toast('연락처를 먼저 입력해 주세요.', true); return; }
@@ -2776,6 +2851,7 @@ function boot() {
   sortPrefsLoad();
   rosterPrefsLoad();
   memoChipsLoad();   // v14 — 빠른 메모 칩 목록 (localStorage mjt_memo_chips_v1)
+  includeLoad();     // v21 — 학생별 ❄️ 특강 포함 토글 상태 (localStorage mjt_include_special_v1)
   bindEvents();
   updateSortBar();
   ST.token = tokGet();

@@ -931,3 +931,46 @@ body.bulkopen .toast { bottom: 86px; }
   .modenote { font-size: 10px; line-height: 1.35; }
   .fees .fee.spside, .fees .fee.regside { padding-top: 3px; }
 }
+
+
+/* ───────── v21 · 학생별 ❄️ 특강 포함 토글 (정규 모드) · ✅ 발송완료 딤 처리 ───────── */
+/* 정규 모드 금액 박스 안 토글 — 꺼짐: 연파랑 테두리 버튼 '❄️ 특강 별도 450,000원 · 포함하기' · 켜짐: 파랑 채움 '✅ ❄️ 특강 포함됨 450,000원' */
+.sptoggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-height: 28px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid #b8cdea; background: #f5f9ff; color: #2a4d8a;
+  font-size: 12px; font-weight: 800; white-space: nowrap; letter-spacing: -.1px;
+  cursor: pointer; touch-action: manipulation; font-family: inherit;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.sptoggle:hover { background: #e9f1ff; border-color: #9fc3ee; }
+.sptoggle.on { background: #2a5b8f; border-color: #2a5b8f; color: #fff; }
+.sptoggle.on:hover { background: #234c79; border-color: #234c79; }
+
+/* v21 — 보낸 학생 카드: 진도앱 결석처럼 한눈에 딤 처리 (카드 연회색 · 이름/금액/본문 흐림 · 배지·해제·입금완료는 선명) */
+.card.sent { background: #ECEEF0; border-color: #CFD4DA; box-shadow: none; }
+.card.sent > .chead .who,
+.card.sent > .chead .cbx,
+.card.sent > .chead .badges .badge:not(.st),
+.card.sent > .feeswrap,
+.card.sent > .aedit,
+.card.sent > .crow,
+.card.sent > .memochips,
+.card.sent > .preview { opacity: 0.6; }
+.card.sent .badge.st.sent {
+  background: #1F5E4B; color: #fff; font-size: 12.5px; font-weight: 800; padding: 4px 10px;
+  box-shadow: 0 1px 2px rgba(31, 94, 75, .28);
+}
+.card.sent .badge.st.sent i { color: #d7ebe4; opacity: 1; font-weight: 600; font-size: 11px; }
+.card.sent .cacts .btn[data-act="copy"] { opacity: 0.6; }
+.card.sent .cacts .btn.paybtn,
+.card.sent .cacts .btn.sentundo { opacity: 1; }
+.card.sent .cacts .btn.sentundo { color: #1F5E4B; border-color: #b9d3c9; background: #fff; font-weight: 800; }
+.card.sent .cacts .btn.sentundo:hover { background: #e9f4ef; }
+.btn.send.resend { background: #e3e7ea; border-color: #cfd4da; color: #55656a; font-weight: 700; }
+.btn.send.resend:hover { background: #d8dee1; }
+
+@media (max-width: 640px) {
+  .sptoggle { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
+  .card.sent .badge.st.sent { font-size: 12px; padding: 4px 9px; }
+}
