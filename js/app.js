@@ -19,7 +19,8 @@ var ST = {
   memoChips: MT.parseMemoChips(null),  // v14 — 📝 메모 빠른 칩 목록 (localStorage mjt_memo_chips_v1 · 기본 프리셋 4개)
   remind: false, pseq: {},            // v15 — 🔔 리마인드 모드(미입금 학생만 · 재안내 문구) · 학생별 입금완료 저장 세대 번호
   addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
-  imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false }   // v7 — 진도관리앱에서 불러오기 상태
+  imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false },   // v7 — 진도관리앱에서 불러오기 상태
+  customText: {}   // v18 — 문자 미리보기 직접 수정본 (세션 메모리 전용 · 시트·서버 저장 안 함 · key: 'single:이름' | 'group:이름1,이름2')
 };
 var memoTimers = {};
 
@@ -183,6 +184,7 @@ function fetchMonth(month, hadCache) {
 }
 
 function applyData(r) {
+  var prevMonth = ST.month;
   ST.months = r.months || [];
   ST.month = r.month || '';
   ST.allStudents = r.students || [];
@@ -194,6 +196,7 @@ function applyData(r) {
   ST.settings = r.settings || {};
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
+  if (prevMonth && prevMonth !== ST.month) ST.customText = {};   // v18 — 달을 바꾸면 직접 수정본도 새 달 기준으로 비웁니다
   ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.pseq = {}; ST.editName = '';
   ST.special.sel = {}; ST.special.busy = false; ST.special.teacher = ''; ST.special.school = ''; ST.special.view = ''; ST.special.direct = {};   // v16/v17 — 특강 일괄 입력 모달 상태 초기화
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
@@ -226,6 +229,105 @@ function phoneOf(name) {
 }
 function ctx() {
   return { settings: ST.settings, month: ST.month, templates: ST.templates, logMap: ST.logMap, contacts: ST.contacts, students: ST.students, remind: !!ST.remind };
+}
+
+/* ───────────────────────── v18 · 문자 미리보기 직접 수정 (세션 메모리 전용) ───────────────────────── */
+/** 직접 수정본 키 — 단독: 'single:이름' · 형제 합본: 'group:이름1,이름2' */
+function customSingleKey(name) { return 'single:' + name; }
+function customGroupKey(names) { return 'group:' + (names || []).join(','); }
+/** 직접 수정본이 있으면 그 텍스트(문자열), 없으면 null (빈 문자열로 고친 경우도 수정본으로 인정) */
+function customGet(key) {
+  return Object.prototype.hasOwnProperty.call(ST.customText, key) ? ST.customText[key] : null;
+}
+/** 직접 수정본 저장 — 자동 문구와 같아지면 수정본을 지워 '원래대로' 처리 */
+function customSet(key, value, autoText) {
+  if (value === autoText) delete ST.customText[key];
+  else ST.customText[key] = value;
+}
+/** 학생의 자동 생성 문자(메모·공지·금액 반영) — 직접 수정본이 없을 때의 기준 문구 */
+function cardAutoMsg(name) {
+  var s = studentByName(name);
+  return s ? MT.messageFor(s, ctx()) : '';
+}
+/** 학생 카드에 보여 줄 최종 문자 — 직접 수정본이 있으면 그것, 없으면 자동 생성 문구 */
+function cardMsgFor(name) {
+  var c = customGet(customSingleKey(name));
+  return c !== null ? c : cardAutoMsg(name);
+}
+/** 미리보기 textarea 높이 — 접힘은 CSS 고정, 펼침(.preview.open)은 내용에 맞춰 자동 높이 */
+function fitPvInput(ta) {
+  if (!ta || ta.tagName !== 'TEXTAREA') return;
+  var pv = ta.closest ? ta.closest('.preview') : null;
+  if (!pv || !pv.classList.contains('open')) { ta.style.height = ''; return; }
+  ta.style.height = 'auto';
+  ta.style.height = Math.max(60, ta.scrollHeight + 2) + 'px';
+}
+/** 학생 카드의 글자수·sms 링크·'✏️ 직접 수정됨' 표시를 최신 문구로 맞춤 (textarea 값·커서는 건드리지 않음) */
+function syncCardPreview(name) {
+  var card = cardEl(name);
+  if (!card) return;
+  var msg = cardMsgFor(name);
+  var edited = customGet(customSingleKey(name)) !== null;
+  var pvl = card.querySelector('[data-pvlen]');
+  if (pvl) pvl.textContent = MT.byteLen(msg) + '자 · ' + MT.smsKind(msg);
+  var ed = card.querySelector('[data-pvedited]');
+  if (ed) ed.classList.toggle('hidden', !edited);
+  var rs = card.querySelector('[data-act="pvreset"]');
+  if (rs) rs.classList.toggle('hidden', !edited);
+  var pvBox = card.querySelector('.preview');
+  if (pvBox) pvBox.classList.toggle('edited', edited);
+  var smsOld = card.querySelector('[data-act="sms"]');
+  if (smsOld) {
+    var wrap = document.createElement('span');
+    wrap.innerHTML = smsControlHtml(name, phoneOf(name), msg);
+    smsOld.parentNode.replaceChild(wrap.firstChild, smsOld);
+  }
+  fitPvInput(card.querySelector('[data-pvtext]'));
+}
+/** 형제 모달 단독 문자 — 직접 수정본이 있으면 그것, 없으면 자동 문구 */
+function sibSingleAutoMsg(name) {
+  var stu = studentByName(name);
+  return stu ? MT.messageFor(stu, ctx()) : '';
+}
+function sibSingleMsgOf(name) {
+  var c = customGet(customSingleKey(name));
+  return c !== null ? c : sibSingleAutoMsg(name);
+}
+/** 형제 모달 합본 문자 — 직접 수정본이 있으면 그것, 없으면 자동 문구 */
+function sibGroupAutoMsg(names) {
+  return MT.groupMessageFor(names || [], ctx());
+}
+function sibGroupMsgOf(names) {
+  var c = customGet(customGroupKey(names));
+  return c !== null ? c : sibGroupAutoMsg(names);
+}
+/** 형제 모달의 '✏️ 직접 수정됨' 표시 갱신 */
+function syncSibEditedUi() {
+  var sEd = customGet(customSingleKey(ST.sib.name || '')) !== null;
+  var gEd = customGet(customGroupKey(ST.sib.names || [])) !== null;
+  var sn = el('sibSingleNote'); if (sn) sn.classList.toggle('hidden', !sEd);
+  var gn = el('sibGroupNote'); if (gn) gn.classList.toggle('hidden', !gEd);
+  var spv = el('sibSinglePv'); if (spv) spv.classList.toggle('edited', sEd);
+  var gpv = el('sibGroupPv'); if (gpv) gpv.classList.toggle('edited', gEd);
+}
+/** 형제 모달의 미리보기 글자수·sms 링크·수정 표시를 최신 문구로 맞춤 (kind: 'single' | 'group') */
+function refreshSibPreview(kind) {
+  var name = ST.sib.name || '';
+  var names = (ST.sib.names || []).slice();
+  if (!name || !names.length) return;
+  var phone = phoneOf(name);
+  var ios = MT.isIOS(navigator.userAgent);
+  if (kind === 'single') {
+    var sm = sibSingleMsgOf(name);
+    el('sibSingleGo').setAttribute('href', MT.smsHref(phone, sm, ios));
+    el('sibSingleLen').textContent = MT.byteLen(sm) + '자 · ' + MT.smsKind(sm);
+    paintCard(name);   // 카드 미리보기·sms 링크도 같은 수정본으로
+  } else {
+    var gm = sibGroupMsgOf(names);
+    el('sibGroupGo').setAttribute('href', MT.smsHref(phone, gm, ios));
+    el('sibGroupLen').textContent = MT.byteLen(gm) + '자 · ' + MT.smsKind(gm);
+  }
+  syncSibEditedUi();
 }
 function shortTime(s) { return String(s || '').length >= 16 ? String(s).slice(5) : String(s || ''); }
 
@@ -330,7 +432,8 @@ function cardHtml(s) {
   var phone = phoneOf(name);
   var ids = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
   var memo = log ? (log.memo || '') : '';
-  var msg = MT.messageFor(s, ctx());
+  var msg = cardMsgFor(name);
+  var edited = customGet(customSingleKey(name)) !== null;
 
   return '<article class="card' + (sent ? ' sent' : '') + (MT.isPaid(s) ? ' paid' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
     '<div class="chead">' +
@@ -352,9 +455,13 @@ function cardHtml(s) {
       '<input class="memo" type="text" data-k="memo" data-name="' + MT.esc(name) + '" value="' + MT.esc(memo) + '" placeholder="학생별 한 줄 메모 (선택)" maxlength="200" autocomplete="off" aria-label="' + MT.esc(name) + ' 개인 메모">' +
     '</div>' +
     memoChipsHtml(name, memo) +   // v14 — 메모 입력칸 바로 아래 빠른 칩 한 줄
-    '<div class="preview">' +
-      '<div class="pvhead"><span>문자 미리보기</span><span class="pvlen" data-pvlen>' + MT.byteLen(msg) + '자 · ' + MT.smsKind(msg) + '</span></div>' +
-      '<pre class="pvtext" data-pvtext>' + MT.esc(msg) + '</pre>' +
+    '<div class="preview' + (edited ? ' edited' : '') + '">' +
+      '<div class="pvhead"><span>문자 미리보기</span><span class="pvtools">' +
+        '<span class="pvedited' + (edited ? '' : ' hidden') + '" data-pvedited>✏️ 직접 수정됨</span>' +
+        '<button class="pvreset' + (edited ? '' : ' hidden') + '" type="button" data-act="pvreset" data-name="' + MT.esc(name) + '" title="내가 고치기 전 자동으로 만든 원래 문구로 되돌립니다">↺ 원래 문구로</button>' +
+        '<span class="pvlen" data-pvlen>' + MT.byteLen(msg) + '자 · ' + MT.smsKind(msg) + '</span>' +
+      '</span></div>' +
+      '<textarea class="pvtext pvinput" data-pvtext data-name="' + MT.esc(name) + '" rows="5" spellcheck="false" autocomplete="off" aria-label="' + MT.esc(name) + ' 문자 미리보기 — 눌러서 직접 수정할 수 있습니다">' + MT.esc(msg) + '</textarea>' +
       '<button class="pvmore" type="button" data-act="pv">펼치기 ▾</button>' +
     '</div>' +
     '<div class="cacts">' +
@@ -457,7 +564,8 @@ function paintCard(name) {
   var ids = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
   var memo = log ? (log.memo || '') : '';
   var phone = phoneOf(name);
-  var msg = MT.messageFor(s, ctx());
+  var msg = cardMsgFor(name);
+  var edited = customGet(customSingleKey(name)) !== null;
   card.classList.toggle('sent', sent);
   var bds = card.querySelector('.badges');
   if (bds) bds.innerHTML = badgesHtml(s, name);
@@ -485,9 +593,19 @@ function paintCard(name) {
     payOld.parentNode.replaceChild(payWrap.firstChild, payOld);
   }
   var pv = card.querySelector('[data-pvtext]');
-  if (pv) pv.textContent = msg;
+  if (pv) {
+    if (pv.tagName === 'TEXTAREA') { if (document.activeElement !== pv && pv.value !== msg) pv.value = msg; }
+    else pv.textContent = msg;
+    fitPvInput(pv);
+  }
   var pvl = card.querySelector('[data-pvlen]');
   if (pvl) pvl.textContent = MT.byteLen(msg) + '자 · ' + MT.smsKind(msg);
+  var pvEd = card.querySelector('[data-pvedited]');
+  if (pvEd) pvEd.classList.toggle('hidden', !edited);
+  var pvRs = card.querySelector('[data-act="pvreset"]');
+  if (pvRs) pvRs.classList.toggle('hidden', !edited);
+  var pvBox = card.querySelector('.preview');
+  if (pvBox) pvBox.classList.toggle('edited', edited);
   var smsOld = card.querySelector('[data-act="sms"]');
   if (smsOld) {
     var wrap = document.createElement('span');
@@ -1043,21 +1161,22 @@ function openSibModal(name) {
   if (!stu) return;
   var phone = phoneOf(name);
   if (!MT.digits(phone)) { toast('연락처를 먼저 입력해 주세요.', true); return; }
-  var singleMsg = MT.messageFor(stu, ctx());
-  var groupMsg = MT.groupMessageFor(names, ctx());
+  var singleMsg = sibSingleMsgOf(name);
+  var groupMsg = sibGroupMsgOf(names);
   var unionIds = MT.groupNoticeIds(names, ST.logMap, ST.templates);
   ST.sib = { name: name, names: names, unionIds: unionIds };
   el('sibDesc').innerHTML = '같은 연락처(<b>' + MT.esc(phone) + '</b>)로 묶인 형제·자매입니다. 따로 보낼지, 한 통으로 함께 보낼지 골라 주세요.' + (ST.remind ? ' 🔔 <b>리마인드 모드</b> — 미납 재안내 문구로 보냅니다.' : '');
   el('sibStat').innerHTML = sibStatusHtml(names);
   el('sibSingleLabel').textContent = name;
   el('sibSingleGo').setAttribute('href', MT.smsHref(phone, singleMsg, MT.isIOS(navigator.userAgent)));
-  el('sibSinglePv').textContent = singleMsg;
+  el('sibSinglePv').value = singleMsg;   // v18 — 직접 수정 가능한 textarea
   el('sibSingleLen').textContent = MT.byteLen(singleMsg) + '자 · ' + MT.smsKind(singleMsg);
   el('sibSingleHint').textContent = '이 학생 한 명에게만 보냅니다. 보내면 ' + name + ' 학생만 보냄으로 표시됩니다.';
   el('sibGroupNames').textContent = names.join(', ');
-  el('sibGroupPv').textContent = groupMsg;
+  el('sibGroupPv').value = groupMsg;
   el('sibGroupLen').textContent = MT.byteLen(groupMsg) + '자 · ' + MT.smsKind(groupMsg);
   el('sibGroupGo').setAttribute('href', MT.smsHref(phone, groupMsg, MT.isIOS(navigator.userAgent)));
+  syncSibEditedUi();
   var unsent = names.filter(function (n) { return MT.statusOf(ST.logMap[n]) !== '보냄'; });
   var sentNames = names.filter(function (n) { return MT.statusOf(ST.logMap[n]) === '보냄'; });
   if (unsent.length === names.length) {
@@ -1074,7 +1193,7 @@ function sibSendSingle() {
   var name = ST.sib.name;
   var stu = name ? studentByName(name) : null;
   if (!stu) return;
-  smsClipboardBackup(MT.messageFor(stu, ctx()));
+  smsClipboardBackup(sibSingleMsgOf(name));
   if (MT.statusOf(ST.logMap[name]) !== '보냄') markSent(name);
   hideModal('sibModal');
 }
@@ -1082,7 +1201,7 @@ function sibSendSingle() {
 function sibSendGroup() {
   var names = (ST.sib.names || []).slice();
   if (!names.length) return;
-  var msg = MT.groupMessageFor(names, ctx());
+  var msg = sibGroupMsgOf(names);
   var ids = MT.groupNoticeIds(names, ST.logMap, ST.templates);
   smsClipboardBackup(msg);
   names.forEach(function (n) {
@@ -2113,12 +2232,19 @@ function bindEvents() {
       var pv = t.closest('.preview');
       var open = pv.classList.toggle('open');
       t.textContent = open ? '접기 ▴' : '펼치기 ▾';
+      fitPvInput(pv.querySelector('[data-pvtext]'));
+      return;
+    }
+    if (act === 'pvreset') {   // v18 — 직접 수정본을 지우고 최신 자동 문구로 복원
+      delete ST.customText[customSingleKey(name)];
+      paintCard(name);
+      toast(name + ' 학생 문자를 원래 자동 문구로 되돌렸습니다.');
       return;
     }
     if (act === 'tpl') { toggleTemplate(name, t.getAttribute('data-id')); return; }
     if (act === 'copy') {
       var s = studentByName(name);
-      if (s) copyText(MT.messageFor(s, ctx()), '문자 문구를 복사했습니다. 문자·카톡에 붙여넣어 보내세요.');
+      if (s) copyText(cardMsgFor(name), '문자 문구를 복사했습니다. 문자·카톡에 붙여넣어 보내세요.');
       return;
     }
     if (act === 'toggle') {
@@ -2137,8 +2263,9 @@ function bindEvents() {
         return;
       }
       // 문자 앱이 본문을 일부 잘라 열어도 전체 문구를 붙여넣을 수 있게 클립보드에 조용히 백업 (실패는 무시 · sms: 이동을 막지 않음)
+      // v18 — 직접 수정본이 있으면 수정본 그대로 (링크 href 도 수정본으로 갱신돼 있음)
       var sSms = studentByName(name);
-      if (sSms) smsClipboardBackup(MT.messageFor(sSms, ctx()));
+      if (sSms) smsClipboardBackup(cardMsgFor(name));
       // v10 — 문자 보내기를 누르면 자동으로 '보냄' 체크 (아직 미발송인 경우만 · 이미 보냈으면 다시 저장하지 않음)
       if (MT.statusOf(ST.logMap[name]) !== '보냄') markSent(name);
       return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
@@ -2171,6 +2298,13 @@ function bindEvents() {
       updateAmountPanel(anm);
       return;
     }
+    if (t.hasAttribute && t.hasAttribute('data-pvtext')) {   // v18 — 미리보기 직접 수정 (세션 메모리 · 서버 저장 안 함)
+      var pvm = t.getAttribute('data-name');
+      if (!studentByName(pvm)) return;
+      customSet(customSingleKey(pvm), t.value, cardAutoMsg(pvm));
+      syncCardPreview(pvm);
+      return;
+    }
     if (!t.classList.contains('memo')) return;
     var name = t.getAttribute('data-name');
     var val = t.value;
@@ -2181,6 +2315,17 @@ function bindEvents() {
     memoTimers[name] = setTimeout(function () {
       saveLog(name, { memo: ST.logMap[name] ? ST.logMap[name].memo : val });
     }, 600);
+  });
+
+  el('list').addEventListener('focusin', function (ev) {   // v18 — 미리보기를 누르면 펼쳐서 전문을 편하게 수정
+    var t = ev.target;
+    if (!t || !t.hasAttribute || !t.hasAttribute('data-pvtext')) return;
+    var pv = t.closest('.preview');
+    if (!pv || pv.classList.contains('open')) return;
+    pv.classList.add('open');
+    var more = pv.querySelector('.pvmore');
+    if (more) more.textContent = '접기 ▴';
+    fitPvInput(t);
   });
 
   el('list').addEventListener('keydown', function (ev) {
@@ -2226,6 +2371,40 @@ function bindEvents() {
   // v13 — 형제·자매 선택 모달의 두 선택지 (링크 기본 동작으로 sms: 앱이 열림)
   el('sibSingleGo').addEventListener('click', sibSendSingle);
   el('sibGroupGo').addEventListener('click', sibSendGroup);
+  // v18 — 형제 모달 미리보기 textarea 직접 수정 (단독 · 합본) · ↺ 원래 문구로
+  el('sibModal').addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (!t || !t.id) return;
+    if (t.id === 'sibSinglePv') {
+      var nm = ST.sib.name || '';
+      if (!nm) return;
+      customSet(customSingleKey(nm), t.value, sibSingleAutoMsg(nm));
+      refreshSibPreview('single');
+    } else if (t.id === 'sibGroupPv') {
+      var names = ST.sib.names || [];
+      if (!names.length) return;
+      customSet(customGroupKey(names), t.value, sibGroupAutoMsg(names));
+      refreshSibPreview('group');
+    }
+  });
+  el('sibModal').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-sibreset]') : null;
+    if (!b) return;
+    var kind = b.getAttribute('data-sibreset');
+    if (kind === 'single') {
+      var nm2 = ST.sib.name || '';
+      if (!nm2) return;
+      delete ST.customText[customSingleKey(nm2)];
+      el('sibSinglePv').value = sibSingleAutoMsg(nm2);
+      refreshSibPreview('single');
+    } else if (kind === 'group') {
+      var names2 = ST.sib.names || [];
+      if (!names2.length) return;
+      delete ST.customText[customGroupKey(names2)];
+      el('sibGroupPv').value = sibGroupAutoMsg(names2);
+      refreshSibPreview('group');
+    }
+  });
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       if (el('adminMenu') && !el('adminMenu').classList.contains('hidden')) closeAdminMenu();

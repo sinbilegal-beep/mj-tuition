@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v17';
+  MT.APPVER = 'v18';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -303,8 +303,8 @@
   };
 
   /**
-   * 여러 학생 합본 문자 문구 (v13).
-   *   o = { settings, month, students: [학생...], templates: [선택 공지 템플릿...] }
+   * 여러 학생 합본 문자 문구 (v13 · v18 학생별 메모를 공지사항 최상단으로).
+   *   o = { settings, month, students: [학생...], templates: [선택 공지 템플릿...], memoMap: {학생: 메모} }
    *   형식:
    *     {학생1}, {학생2} 학생의 교육비 및 공지사항입니다.
    *
@@ -320,6 +320,9 @@
    *     ✔ 총 합계: 980,000원
    *
    *     ===== 공지사항 =====
+   *     ※ {학생1}: {메모1}      ← v18 — 학생별 메모는 공지사항 블록 맨 위(공지 본문보다 위)
+   *     ※ {학생2}: {메모2}
+   *
    *     (선택 공지 내용)
    *
    *     입금계좌: ...
@@ -350,15 +353,25 @@
     lines.push('');
     lines.push('---');
     lines.push('✔ 총 합계: ' + MT.fmtWon(total));
+    var memoMap = o.memoMap || {};
+    var memoLines = [];
+    stus.forEach(function (stu) {
+      var nm = String(stu && stu.name || '');
+      var m = String(memoMap[nm] || '').trim();
+      if (nm && m) memoLines.push('※ ' + nm + ': ' + m);
+    });
     var contents = [];
     (o.templates || []).forEach(function (t) {
       var c = String(t && t.content != null ? t.content : '').trim();
       if (c) contents.push(c);
     });
-    if (contents.length) {
+    // v18 — 메모는 공지사항 블록의 가장 위(공지 본문보다 위)에. 메모·공지 둘 다 없으면 블록 자체가 없음
+    if (memoLines.length || contents.length) {
       lines.push('');
       lines.push('===== 공지사항 =====');
-      lines.push(contents.join('\n\n'));
+      if (memoLines.length) lines.push(memoLines.join('\n'));
+      if (memoLines.length && contents.length) lines.push('');
+      if (contents.length) lines.push(contents.join('\n\n'));
     }
     var bank = String(st['입금계좌'] || '').trim();
     var holder = String(st['예금주'] || '').trim();
@@ -385,11 +398,17 @@
     var byName = {};
     (ctx.students || []).forEach(function (s) { if (s && s.name) byName[s.name] = s; });
     var list = [];
-    (names || []).forEach(function (n) { if (byName[n]) list.push(byName[n]); });
+    var memoMap = {};   // v18 — 학생별 메모(발송기록 memo)를 합본 공지사항 최상단에 모읍니다
+    (names || []).forEach(function (n) {
+      if (!byName[n]) return;
+      list.push(byName[n]);
+      var lg = ctx.logMap ? ctx.logMap[n] : null;
+      if (lg && lg.memo) memoMap[n] = lg.memo;
+    });
     if (ctx.remind) return MT.buildReminderGroupMessage({ settings: ctx.settings, month: ctx.month, students: list });
     var ids = MT.groupNoticeIds(names, ctx.logMap, ctx.templates);
     var sel = (ctx.templates || []).filter(function (t) { return ids.indexOf(String(t.id)) >= 0; });
-    return MT.buildGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: sel });
+    return MT.buildGroupMessage({ settings: ctx.settings, month: ctx.month, students: list, templates: sel, memoMap: memoMap });
   };
 
   /* ───── v15 · 💰 입금완료 체크 · 🔔 미납자 리마인드 문자 모드 ───── */
@@ -953,7 +972,9 @@
    * 최종 문자 문구 조립 (v4 — 마무리 인사말 추가).
    *   options = { settings:{학원명,입금계좌,예금주,납부기한문구,마무리인사말}, month:'12월',
    *               student:{name,fee,unpaid,binder,total}, templates:[선택한 공지 {name,content}], memo:'' }
-   *   순서: 인사 첫 줄 → 금액 영역(미납·바인더 0원도 3줄 모두) → 공지사항 → 입금계좌·납부기한 → 학생별 메모 → 마무리 인사말(맨 마지막)
+   *   순서: 인사 첫 줄 → 금액 영역(미납·바인더 0원도 3줄 모두) → 공지사항(맨 위에 학생별 메모 ※) → 입금계좌·납부기한 → 마무리 인사말(맨 마지막)
+   *   v18 — 학생별 메모는 학부모가 바로 볼 수 있게 공지사항 블록의 가장 위(공지 본문보다 위)에 둡니다.
+   *          메모가 비어 있으면 공지사항 상단에 빈 줄·빈 제목이 남지 않습니다.
    *   마무리인사말 키가 없으면(설정 미응답) MT.DEFAULT_GREETING, 빈 문자열이면 인사말 없음.
    */
   MT.buildMessage = function (o) {
@@ -970,15 +991,19 @@
     if (spLine) lines.push(spLine);
     lines.push('--------------------');
     lines.push('✔ 합계: ' + MT.fmtWon(MT.studentTotal(stu)));
+    var memo = String(o.memo || '').trim();
     var contents = [];
     (o.templates || []).forEach(function (t) {
       var c = String(t && t.content != null ? t.content : '').trim();
       if (c) contents.push(c);
     });
-    if (contents.length) {
+    // v18 — 메모는 공지사항 블록의 가장 위(공지 본문보다 위)에. 메모·공지 둘 다 없으면 블록 자체가 없음
+    if (memo || contents.length) {
       lines.push('');
       lines.push('===== 공지사항 =====');
-      lines.push(contents.join('\n\n'));
+      if (memo) lines.push('※ ' + memo);
+      if (memo && contents.length) lines.push('');
+      if (contents.length) lines.push(contents.join('\n\n'));
     }
     var bank = String(st['입금계좌'] || '').trim();
     var holder = String(st['예금주'] || '').trim();
@@ -987,11 +1012,6 @@
       lines.push('');
       if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
       if (due) lines.push('납부기한: ' + due);
-    }
-    var memo = String(o.memo || '').trim();
-    if (memo) {
-      lines.push('');
-      lines.push('※ ' + memo);
     }
     var greetRaw = st['마무리인사말'];
     if (greetRaw === undefined || greetRaw === null) greetRaw = MT.DEFAULT_GREETING;

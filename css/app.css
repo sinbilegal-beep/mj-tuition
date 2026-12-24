@@ -786,3 +786,47 @@ body.bulkopen .toast { bottom: 86px; }
   .spdirectrow .spfield.amt input { width: 84px; }
   .spdirectok { height: 27px; padding: 0 8px; font-size: 11px; }
 }
+
+/* ───────── v18 · 문자 미리보기 직접 수정 (textarea) + 메모 공지사항 최상단 ───────── */
+.pvhead { flex-wrap: wrap; }
+.pvtools { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.pvedited {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 999px;
+  background: #fff5df; border: 1px solid #ecd6a6; color: #8a5d12; font-size: 10.5px; font-weight: 800; white-space: nowrap;
+}
+.pvreset {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid #c9e4dd; background: #fff; color: var(--teal-dark);
+  font-size: 11.5px; font-weight: 800; white-space: nowrap; cursor: pointer; touch-action: manipulation; font-family: inherit;
+}
+.pvreset:hover { background: var(--teal-soft); }
+.pvtext.pvinput {
+  display: block; width: 100%; box-sizing: border-box; border: 0; border-radius: 0; resize: none;
+  background: transparent; color: var(--ink); font-family: inherit; font-size: 13px; line-height: 1.62;
+  padding: 10px 11px; height: 118px; min-height: 96px; max-height: none;
+  white-space: pre-wrap; word-break: break-word; overflow-x: hidden; overflow-y: hidden;
+  -webkit-mask-image: none; mask-image: none; -webkit-appearance: none; appearance: none;
+}
+.preview.open .pvtext.pvinput { height: auto; }
+.pvtext.pvinput:focus { outline: none; background: #fff; box-shadow: inset 0 0 0 2px var(--teal-soft); }
+.preview.edited { border-color: #e8c98e; background: #fffdf7; }
+.preview.edited .pvhead { background: #fff7e6; border-bottom-color: #f0e0bd; }
+.pvnote {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 0;
+  font-size: 11px; font-weight: 800; color: #8a5d12;
+}
+.sibgpv.pvinput { display: block; width: 100%; height: 150px; max-height: 190px; overflow-x: hidden; overflow-y: auto; }
+.sibpv .sibgpv.pvinput { height: 130px; max-height: 150px; }
+.sibsec-group .sibgpv.pvinput { margin-top: 0; border-top: 0; border-radius: 0 0 9px 9px; }
+.sibgpv.pvinput:focus { outline: none; border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+.sibgpv.pvinput.edited { border-color: #e8c98e; background: #fffdf7; }
+@media (max-width: 640px) {
+  .pvhead { padding: 6px 8px; gap: 4px; }
+  .pvtools { gap: 4px; }
+  .pvtext.pvinput { font-size: 14px; padding: 10px 10px; height: 124px; }
+  .pvedited { height: 21px; padding: 0 6px; font-size: 10px; }
+  .pvreset { height: 28px; padding: 0 8px; font-size: 11px; }
+  .pvnote { font-size: 10.5px; }
+  .sibgpv.pvinput { height: 140px; max-height: 168px; }
+  .sibpv .sibgpv.pvinput { height: 124px; max-height: 130px; }
+}
