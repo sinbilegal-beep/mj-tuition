@@ -22,7 +22,11 @@ var ST = {
   addFee: 500000, directBusy: false, restoreBusy: {},   // v9 — 직접 추가 단가(기본 50만) · 다시 넣기 요청 중인 학생
   imp: { missing: [], sel: {}, fee: {}, loading: false, busy: false },   // v7 — 진도관리앱에서 불러오기 상태
   customText: {},  // v18 — 문자 미리보기 직접 수정본 (세션 메모리 전용 · 시트·서버 저장 안 함 · key: 'single:이름' | 'group:이름1,이름2')
-  includeSpecial: {}   // v21 — 정규 모드 학생별 ❄️ 특강 포함 토글 (localStorage mjt_include_special_v1 · 키 '{월}|{이름}')
+  includeSpecial: {},  // v21 — 정규 모드 학생별 ❄️ 특강 포함 토글 (localStorage mjt_include_special_v1 · 키 '{월}|{이름}')
+  specialPays: {},     // v22 — 특강결제 기록 { 이름: { student, kind, paidKind, paidMonth, amount, paidAt } } (서버 특강결제 보조 탭)
+  specialCounts: {},   // v22 — 진도앱 특강일정 1월·2월 횟수 { 이름: { janCount, febCount, totalCount, janAmount, febAmount, totalAmount } }
+  countsSeq: 0,        // v22 — 횟수 불러오기 요청 세대
+  spkSeq: {}           // v22 — 학생별 특강 구분 저장 세대
 };
 var memoTimers = {};
 
@@ -57,7 +61,16 @@ function cacheNow() {
     if (!l) continue;
     logs.push({ month: l.month || ST.month, student: l.student || k, noticeIds: MT.parseIds(l.noticeIds), memo: l.memo || '', status: l.status || '미발송', sentAt: l.sentAt || '' });
   }
-  cacheSet({ ok: true, version: (el('hdrVer') ? el('hdrVer').textContent : ''), month: ST.month, months: ST.months, students: (ST.allStudents && ST.allStudents.length) ? ST.allStudents : ST.students, contacts: ST.contacts, templates: ST.templates, settings: ST.settings, logs: logs });
+  // v22 — 캐시에는 시트 H열 원본 특강 금액(specialRaw)과 특강결제 기록(specialPays)도 함께 저장
+  var studentsOut = ((ST.allStudents && ST.allStudents.length) ? ST.allStudents : ST.students).map(function (st) {
+    var o = {};
+    for (var k in st) if (Object.prototype.hasOwnProperty.call(st, k)) o[k] = st[k];
+    if (st.specialRaw != null) o.special = st.specialRaw;
+    return o;
+  });
+  var pays = [];
+  for (var pn in ST.specialPays) if (Object.prototype.hasOwnProperty.call(ST.specialPays, pn) && ST.specialPays[pn]) pays.push(ST.specialPays[pn]);
+  cacheSet({ ok: true, version: (el('hdrVer') ? el('hdrVer').textContent : ''), month: ST.month, months: ST.months, students: studentsOut, contacts: ST.contacts, templates: ST.templates, settings: ST.settings, logs: logs, specialPays: pays });
 }
 /** 로컬 수정 발생 표시 — 수정 전에 보낸 apiLoad 응답이 화면을 덮어쓸지 판단하는 데 씁니다 */
 function bumpWrite() { ST.writeSeq = (ST.writeSeq || 0) + 1; }
@@ -189,7 +202,9 @@ function applyData(r) {
   var prevMonth = ST.month;
   ST.months = r.months || [];
   ST.month = r.month || '';
+  ST.specialPays = MT.specialPayMap(r.specialPays || []);   // v22 — 통합 완납 등 특강결제 기록
   ST.allStudents = r.students || [];
+  decorateStudents();   // v22 — 학생마다 특강 청구 구분 · 통합 완납 제외 · 표시 합계를 계산
   // v7 — 진도관리앱(학생DB)에서 휴원·퇴원으로 처리한 학생은 목록·건수·일괄발송 대상에서 자동으로 숨김
   ST.students = MT.visibleStudents(ST.allStudents);
   ST.hiddenCount = ST.allStudents.length - ST.students.length;
@@ -212,6 +227,7 @@ function applyData(r) {
   syncNextMonthBtn();
   renderList();
   updateBulkBar();
+  loadSpecialCounts();   // v22 — 진도앱 특강일정 1월·2월 횟수 (읽기 전용 · 조용히)
 }
 
 function studentByName(name) {
@@ -261,6 +277,183 @@ function toggleIncludeSpecial(name) {
   bumpWrite();
   paintCard(name); updateSummary(); cacheNow();
   toast(name + ' 학생 — ' + (next ? ('❄️ 특강 ' + MT.fmtWon(MT.specialOf(s)) + '을 정규 문자에 포함했습니다. 합계 ' + MT.fmtWon(MT.regularTotalFor(s, true))) : '특강비를 정규 문자에서 뺐습니다.'));
+}
+
+/* ───────────────────────── v22 · ❄️ 특강 청구 구분(1월·2월·통합) · 통합 완납(다음 달 2월 이중 청구 방지) ───────────────────────── */
+/** 학생 한 명 — 시트 H열 원본 특강 금액(specialRaw) · 특강결제 기록 · 1·2월 횟수로 표시용 구분·제외·합계를 계산합니다.
+ *  · 2월에 '통합' 이거나 통합 완납(bothPaid)이면 이 달 특강 청구에서 제외(특강 0원 · 합계에서 빠짐)
+ *  · 1월에 '2월' 구분이면 1월 청구 제외(2월 청구 예정) */
+function decorateStudent(s) {
+  if (!s || !s.name) return;
+  var rec = ST.specialPays[s.name] || null;
+  var raw = (s.specialRaw != null && s.specialRaw !== '') ? MT.amountInt(s.specialRaw) : MT.amountInt(s.special);
+  var counts = ST.specialCounts[s.name] || null;
+  var kind = MT.specialKindFor(ST.month, rec ? rec.kind : '', raw, counts);
+  var bothPaid = MT.isBothPaid(rec);
+  var excl = MT.isSpecialExcluded(ST.month, kind, bothPaid);
+  s.specialRaw = raw;
+  s.specialKind = kind;
+  s.bothPaid = bothPaid;
+  s.specialExcluded = excl;
+  s.special = excl ? 0 : raw;
+  s.total = MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
+}
+function decorateStudents() {
+  (ST.allStudents || []).forEach(decorateStudent);
+}
+/** 진도앱 특강일정 1월·2월 횟수 불러오기 — apiGetProgressSpecialCounts({ month, range: '2027-01~2027-02' }) 읽기 전용 호출.
+ *  실패해도 조용히 넘어갑니다(횟수 없이도 구분 버튼·통합 완납은 동작). */
+function loadSpecialCounts() {
+  var seq = (ST.countsSeq || 0) + 1;
+  ST.countsSeq = seq;
+  var month = ST.month;
+  call('apiGetProgressSpecialCounts', [{ month: month, range: '2027-01~2027-02' }], function (r) {
+    if (seq !== ST.countsSeq || month !== ST.month) return;
+    ST.specialCounts = MT.specialCountsMap(r.items || []);
+    decorateStudents();
+    var ae = document.activeElement;
+    var typing = !!(ae && ae.closest && ae.closest('#list') && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+    if (!typing) { updateFilters(); renderList(); updateBulkBar(); } else updateSummary();
+  }, function () {});
+}
+/** 1·2월 횟수 (없으면 null) */
+function kindCountsOf(name) { return ST.specialCounts[name] || null; }
+/** 카드에 3버튼 세그먼트를 보여 줄 학생인지 — 특강 > 0(시트 원본 포함) 또는 진도앱 특강일정에 있는 학생 */
+function hasSpecialKindCtl(s) {
+  if (!s || !s.name) return false;
+  if (MT.specialOf(s) > 0 || MT.amountInt(s.specialRaw) > 0) return true;
+  return !!kindCountsOf(s.name);
+}
+/** v22 — 3버튼 세그먼트: 1월 · 2월 · 통합 (각 버튼에 '1월 8회 400,000원' 처럼 횟수·금액 표시) */
+function specialKindHtml(s) {
+  if (!hasSpecialKindCtl(s)) return '';
+  var name = s.name, counts = kindCountsOf(name);
+  var cur = MT.parseSpecialKind(s.specialKind);
+  var btns = MT.SPECIAL_KINDS.map(function (k) {
+    var on = cur === k;
+    return '<button type="button" class="spkbtn' + (on ? ' on' : '') + '" data-act="spkind" data-name="' + MT.esc(name) + '" data-kind="' + MT.esc(k) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + MT.esc(name + ' 학생 특강을 ' + MT.specialKindLabel(k) + '로 청구합니다') + '">' + MT.esc(MT.specialKindBtnText(k, counts)) + '</button>';
+  }).join('');
+  return '<div class="spkind" data-spkind="' + MT.esc(name) + '" role="group" aria-label="' + MT.esc(name) + ' 특강 청구 구분">' + btns + '</div>';
+}
+/** v22 — 특강 완납 · 청구 제외 배지 (✅ 1·2월 통합 완납 / ✅ 1월 특강 완납 / ❄️ 1·2월 통합 · 1월 청구 / ❄️ 2월 청구 예정) */
+function specialPayBadgesHtml(s) {
+  var rec = ST.specialPays[s.name] || null;
+  var out = '';
+  var paid = MT.specialPaidBadge(rec);
+  if (paid) out += '<span class="badge kindpaid' + (MT.isBothPaid(rec) ? ' bothpaid' : '') + '" data-badge="' + (MT.isBothPaid(rec) ? 'bothpaid' : 'kindpaid') + '">' + MT.esc(paid) + '</span>';
+  if (s.specialExcluded && !MT.isBothPaid(rec)) out += '<span class="badge bothdue" data-badge="bothdue">' + MT.esc(MT.specialExcludeLabel(ST.month, s.specialKind, false)) + '</span>';
+  return out;
+}
+/** v22 — 통합 완납 취소 버튼 (완납구분이 통합인 학생 카드에만) */
+function bothCancelBtnHtml(name) {
+  return '<button class="btn ghost bothcancel" type="button" data-act="bothcancel" data-name="' + MT.esc(name) + '" title="누르면 1·2월 통합 완납 표시를 취소합니다 (다시 미완납 · 2월 특강 청구 가능)">통합 완납 취소</button>';
+}
+/** v22 — 특강 구분·완납이 바뀐 뒤 화면 갱신: ❄️ 특강 모드는 목록 구성(특강 > 0)이 바뀌므로 목록 전체를, 그 외 모드는 카드 한 장만 */
+function refreshAfterSpecialChange(name) {
+  if (ST.billMode === 'special') { updateFilters(); renderList(); updateSummary(); updateBulkBar(); }
+  else { paintCard(name); updateFilters(); updateSummary(); updateBulkBar(); }
+}
+/** v22 — 카드 3버튼 세그먼트 클릭: 청구 구분 저장 · 1월/2월이면 그 구분의 특강 금액을 이 달 H열에 반영 (낙관적 UI · 실패 시 롤백) */
+function toggleSpecialKind(name, kind) {
+  var s = studentByName(name);
+  if (!s) return;
+  var k = MT.parseSpecialKind(kind);
+  if (!k) return;
+  var counts = kindCountsOf(name);
+  var amt = MT.specialAmountForKind(ST.month, k, counts);   // 1월·2월만 금액 · 그 외 달은 null(구분만 저장)
+  var prevRec = ST.specialPays[name] ? JSON.parse(JSON.stringify(ST.specialPays[name])) : null;
+  var prevRaw = s.specialRaw;
+  var rec = prevRec ? JSON.parse(JSON.stringify(prevRec)) : { student: name, kind: '', paidKind: '', paidMonth: '', amount: 0, paidAt: '' };
+  rec.kind = k;
+  if (rec.paidKind === '통합' && k !== '통합') { rec.paidKind = ''; rec.paidMonth = ''; rec.amount = 0; rec.paidAt = ''; }
+  ST.specialPays[name] = rec;
+  if (amt !== null) s.specialRaw = amt;
+  decorateStudent(s);
+  ST.spkSeq[name] = (ST.spkSeq[name] || 0) + 1;
+  var mySeq = ST.spkSeq[name];
+  bumpWrite();
+  refreshAfterSpecialChange(name); cacheNow();
+  var payload = { student: name, kind: k };
+  if (amt !== null) { payload.month = ST.month; payload.amount = amt; }
+  call('apiSetSpecialKind', [payload], function (r) {
+    if (ST.spkSeq[name] !== mySeq) return;
+    ST.specialPays[name] = MT.specialPayMap([r.record])[name] || rec;
+    if (r.special != null) s.specialRaw = MT.amountInt(r.special);
+    decorateStudent(s);
+    bumpWrite();
+    refreshAfterSpecialChange(name); cacheNow();
+    var excl = MT.isSpecialExcluded(ST.month, s.specialKind, MT.isBothPaid(ST.specialPays[name]));
+    toast(name + ' 학생 특강 구분 — ' + MT.specialKindLabel(k) + (amt !== null ? (' · ' + MT.fmtWon(amt)) : '') + (excl && s.specialKind !== '통합' ? ' (이 달 특강 청구 제외)' : '') + (s.specialKind === '통합' && ST.month === '2월' ? ' (1월 통합 청구 · 2월 제외)' : ''));
+  }, function (r) {
+    if (ST.spkSeq[name] !== mySeq) return;
+    if (prevRec) ST.specialPays[name] = prevRec; else delete ST.specialPays[name];
+    s.specialRaw = prevRaw;
+    decorateStudent(s);
+    bumpWrite();
+    refreshAfterSpecialChange(name); cacheNow();
+    toast((r && r.message) || '특강 구분을 저장하지 못했습니다.', true);
+  });
+}
+/** v22 — 통합 완납 취소: 특강결제의 완납 기록(완납구분 · 결제월 · 금액 · 시각)을 비웁니다 (청구 구분은 유지 · 낙관적 UI/롤백) */
+function cancelBothPaid(name) {
+  var rec = ST.specialPays[name];
+  if (!MT.isBothPaid(rec)) return;
+  var s = studentByName(name);
+  var prevRec = JSON.parse(JSON.stringify(rec));
+  var off = JSON.parse(JSON.stringify(rec));
+  off.paidKind = ''; off.paidMonth = ''; off.amount = 0; off.paidAt = '';
+  ST.specialPays[name] = off;
+  if (s) decorateStudent(s);
+  ST.spkSeq[name] = (ST.spkSeq[name] || 0) + 1;
+  var mySeq = ST.spkSeq[name];
+  bumpWrite();
+  refreshAfterSpecialChange(name); cacheNow();
+  call('apiMarkSpecialPaid', [{ month: ST.month, student: name, paid: false }], function (r) {
+    if (ST.spkSeq[name] !== mySeq) return;
+    ST.specialPays[name] = (r.record ? MT.specialPayMap([r.record])[name] : null) || off;
+    if (s) decorateStudent(s);
+    bumpWrite();
+    refreshAfterSpecialChange(name); cacheNow();
+    toast(name + ' 학생의 1·2월 통합 완납을 취소했습니다 — 다시 미완납 상태입니다.');
+  }, function (r) {
+    if (ST.spkSeq[name] !== mySeq) return;
+    ST.specialPays[name] = prevRec;
+    if (s) decorateStudent(s);
+    bumpWrite();
+    refreshAfterSpecialChange(name); cacheNow();
+    toast((r && r.message) || '통합 완납을 취소하지 못했습니다.', true);
+  });
+}
+/** v22 — 💰 입금완료를 누를 때 특강 완납도 기록/취소: 통합(1·2월)이면 완납구분 '통합' · 결제월 · 금액 · 시각을 서버(특강결제)에 남겨 다음 달 2월 이중 청구를 막습니다. */
+function syncSpecialPaidOnToggle(name, paid) {
+  var s = studentByName(name);
+  if (!s) return;
+  var rec = ST.specialPays[name] || null;
+  if (paid) {
+    var billKind = MT.billKindForMonth(ST.month, s.specialKind);
+    var sp = MT.specialOf(s);   // 이 달 청구된 특강 금액 (제외면 0)
+    if (!billKind || sp <= 0) return;
+    call('apiMarkSpecialPaid', [{ month: ST.month, student: name, kind: billKind, amount: sp, paid: true }], function (r) {
+      if (r.record) ST.specialPays[name] = MT.specialPayMap([r.record])[name] || ST.specialPays[name];
+      decorateStudent(s);
+      bumpWrite();
+      paintCard(name); updateFilters(); updateSummary(); cacheNow();
+      if (billKind === '통합') toast(name + ' 학생 1·2월 통합 완납을 기록했습니다 — 다음 달 2월 특강은 자동으로 청구 제외됩니다.');
+    }, function (r) {
+      toast((r && r.message) || '특강 완납 기록을 저장하지 못했습니다.', true);
+    });
+    return;
+  }
+  if (rec && rec.paidKind && rec.paidMonth === ST.month) {
+    call('apiMarkSpecialPaid', [{ month: ST.month, student: name, paid: false }], function (r) {
+      if (r.record) ST.specialPays[name] = MT.specialPayMap([r.record])[name] || null; else delete ST.specialPays[name];
+      decorateStudent(s);
+      bumpWrite();
+      paintCard(name); updateFilters(); updateSummary(); cacheNow();
+    }, function (r) {
+      toast((r && r.message) || '특강 완납 기록을 되돌리지 못했습니다.', true);
+    });
+  }
 }
 
 /* ───────────────────────── v18/v20 · 문자 미리보기 직접 수정 (세션 메모리 전용) ───────────────────────── */
@@ -410,10 +603,12 @@ function feeCell(label, val, cls, key) {
 function feesHtml(s) {
   var mode = ST.billMode;
   var sp = MT.specialOf(s);
+  var kd = s.specialKind;   // v22 — 청구 구분 (1월 · 2월 · 통합)
   if (mode === 'special') {
-    var hSp = feeCell('❄️ ' + MT.specialLabel(sp), sp, 'mainsp', 'special') + feeCell('합계', sp, 'sum', 'total');
+    var hSp = feeCell('❄️ ' + MT.specialLabel(sp, kd), sp, 'mainsp', 'special') + feeCell('합계', sp, 'sum', 'total');
     var regS = MT.regularTotal(s);
     if (regS > 0) hSp += '<div class="fee regside" data-feewrap="regside"><span class="spsidechip">📄 정규 별도 ' + MT.fmtWon(regS) + '</span></div>';
+    hSp += specialKindHtml(s);   // v22 — 특강 모드에도 1월 · 2월 · 통합 3버튼
     return hSp;
   }
   if (mode === 'regular') {
@@ -421,13 +616,15 @@ function feesHtml(s) {
     var reg = MT.regularTotalFor(s, inc && sp > 0);
     var h = feeCell('교육비', s.fee, '', 'fee') + feeCell('미납액', s.unpaid, s.unpaid > 0 ? 'warn' : '', 'unpaid') + feeCell('바인더', s.binder, s.binder > 0 ? 'warn' : '', 'binder') + feeCell('합계', reg, 'sum', 'total');
     if (sp > 0) {
-      if (inc) h += '<div class="fee special" data-feewrap="special"><span>❄️ ' + MT.esc(MT.specialLabel(sp)) + '</span><b data-fee="special">' + MT.fmtWon(sp) + '</b></div>';
+      if (inc) h += '<div class="fee special" data-feewrap="special"><span>❄️ ' + MT.esc(MT.specialLabel(sp, kd)) + '</span><b data-fee="special">' + MT.fmtWon(sp) + '</b></div>';
       h += specialToggleHtml(s, sp, inc);
     }
+    h += specialKindHtml(s);   // v22 — 정규 모드 특강 영역 3버튼 세그먼트
     return h;
   }
   var hC = feeCell('교육비', s.fee, '', 'fee') + feeCell('미납액', s.unpaid, s.unpaid > 0 ? 'warn' : '', 'unpaid') + feeCell('바인더', s.binder, s.binder > 0 ? 'warn' : '', 'binder') + feeCell('합계', s.total, 'sum', 'total');
-  if (sp > 0) hC += '<div class="fee special" data-feewrap="special"><span>❄️ ' + MT.esc(MT.specialLabel(sp)) + '</span><b data-fee="special">' + MT.fmtWon(sp) + '</b></div>';
+  if (sp > 0) hC += '<div class="fee special" data-feewrap="special"><span>❄️ ' + MT.esc(MT.specialLabel(sp, kd)) + '</span><b data-fee="special">' + MT.fmtWon(sp) + '</b></div>';
+  hC += specialKindHtml(s);   // v22 — 합산 모드에도 3버튼 세그먼트
   return hC;
 }
 
@@ -442,7 +639,8 @@ function badgesHtml(s, name) {
   if (mode === 'special') {
     var sp = MT.specialOf(s);
     var hs = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(sp) + '</span>';
-    if (sp > 0) hs += '<span class="badge special" data-badge="special">❄️ ' + MT.esc(MT.specialLabel(sp)) + '</span>';
+    if (sp > 0) hs += '<span class="badge special" data-badge="special">❄️ ' + MT.esc(MT.specialLabel(sp, s.specialKind)) + '</span>';
+    hs += specialPayBadgesHtml(s);   // v22 — ✅ 1·2월 통합 완납 · 청구 제외 배지
     return hs + stBadge;
   }
   if (mode === 'regular') {
@@ -450,14 +648,16 @@ function badgesHtml(s, name) {
     var hr = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(MT.regularTotalFor(s, incR)) + '</span>';
     if (s.unpaid > 0) hr += '<span class="badge unpaid" data-badge="unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
     if (s.binder > 0) hr += '<span class="badge binder" data-badge="binder">바인더 ' + MT.fmtWon(s.binder) + '</span>';
-    if (incR) hr += '<span class="badge special" data-badge="special">❄️ ' + MT.esc(MT.specialLabel(MT.specialOf(s))) + '</span>';
+    if (incR) hr += '<span class="badge special" data-badge="special">❄️ ' + MT.esc(MT.specialLabel(MT.specialOf(s), s.specialKind)) + '</span>';
+    hr += specialPayBadgesHtml(s);   // v22 — ✅ 1·2월 통합 완납 · 청구 제외 배지
     if (paid) hr += '<span class="badge paid" data-badge="paid">💰 입금완료</span>';
     return hr + stBadge;
   }
   var h = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(s.total) + '</span>';
   if (s.unpaid > 0) h += '<span class="badge unpaid" data-badge="unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
   if (s.binder > 0) h += '<span class="badge binder" data-badge="binder">바인더 ' + MT.fmtWon(s.binder) + '</span>';
-  if (MT.specialOf(s) > 0) h += '<span class="badge special" data-badge="special">❄️ ' + MT.esc(MT.specialLabel(MT.specialOf(s))) + '</span>';
+  if (MT.specialOf(s) > 0) h += '<span class="badge special" data-badge="special">❄️ ' + MT.esc(MT.specialLabel(MT.specialOf(s), s.specialKind)) + '</span>';
+  h += specialPayBadgesHtml(s);   // v22 — ✅ 1·2월 통합 완납 · 청구 제외 배지
   if (paid) h += '<span class="badge paid" data-badge="paid">💰 입금완료</span>';
   return h + stBadge;
 }
@@ -558,6 +758,7 @@ function cardHtml(s) {
       '<button class="btn" type="button" data-act="copy" data-name="' + MT.esc(name) + '">📋 문구 복사</button>' +
       sentToggleBtnHtml(name, sent) +
       paidBtnHtml(name, MT.isPaid(s)) +   // v15 — 💰 입금완료 토글
+      (MT.isBothPaid(ST.specialPays[name]) ? bothCancelBtnHtml(name) : '') +   // v22 — 통합 완납 취소
     '</div>' +
   '</article>';
 }
@@ -689,6 +890,14 @@ function paintCard(name) {
     payWrap.innerHTML = paidBtnHtml(name, MT.isPaid(s));
     payOld.parentNode.replaceChild(payWrap.firstChild, payOld);
   }
+  // v22 — 통합 완납 취소 버튼 (완납구분이 통합일 때만 표시)
+  var bcOld = card.querySelector('[data-act="bothcancel"]');
+  var bcWant = MT.isBothPaid(ST.specialPays[name]);
+  if (bcOld && !bcWant) bcOld.remove();
+  else if (!bcOld && bcWant) {
+    var acts = card.querySelector('.cacts');
+    if (acts) acts.insertAdjacentHTML('beforeend', bothCancelBtnHtml(name));
+  }
   var pv = card.querySelector('[data-pvtext]');
   if (pv) {
     if (pv.tagName === 'TEXTAREA') { if (document.activeElement !== pv && pv.value !== msg) pv.value = msg; }
@@ -739,7 +948,10 @@ function readAmountPanel(card) {
   var unpaid = MT.amountInt(u ? u.value : 0);
   var binder = MT.amountInt(b ? b.value : 0);
   var special = MT.amountInt(sp ? sp.value : 0);
-  return { fee: fee, unpaid: unpaid, binder: binder, special: special, total: MT.amountTotal(fee, unpaid, binder, special) };
+  var nm = card.getAttribute ? card.getAttribute('data-name') : '';
+  var st = nm ? studentByName(nm) : null;
+  var shownSp = (st && st.specialExcluded) ? 0 : special;   // v22 — 이 달 청구 제외(통합 완납 등)면 합계에서 특강 빠짐
+  return { fee: fee, unpaid: unpaid, binder: binder, special: special, total: MT.amountTotal(fee, unpaid, binder, shownSp) };
 }
 
 /** v16 — 금액 수정 패널: 회차 입력/증감 → 특강 금액 = 회차 × 50,000원 자동 계산 */
@@ -777,7 +989,7 @@ function syncAmountPanel(name) {
   panel.querySelector('[data-ak="fee"]').value = MT.digits(s.fee);
   panel.querySelector('[data-ak="unpaid"]').value = MT.digits(s.unpaid);
   panel.querySelector('[data-ak="binder"]').value = MT.digits(s.binder);
-  var spAmt = MT.specialOf(s);
+  var spAmt = MT.amountInt((s.specialRaw != null && s.specialRaw !== '') ? s.specialRaw : s.special);   // v22 — 시트 H열 원본 금액
   panel.querySelector('[data-ak="special"]').value = MT.digits(spAmt);
   var spSessEl = panel.querySelector('[data-ak="sessions"]');
   if (spSessEl) spSessEl.value = spAmt === 0 ? '0' : (MT.specialSessions(spAmt) ? String(MT.specialSessions(spAmt)) : '');
@@ -809,12 +1021,12 @@ function updateAmountPanel(name) {
 function saveAmounts(name, next) {
   var s = studentByName(name);
   if (!s) return;
-  var prev = { fee: Number(s.fee) || 0, unpaid: Number(s.unpaid) || 0, binder: Number(s.binder) || 0, special: MT.specialOf(s), total: Number(s.total) || 0 };
+  var prev = { fee: Number(s.fee) || 0, unpaid: Number(s.unpaid) || 0, binder: Number(s.binder) || 0, raw: MT.amountInt((s.specialRaw != null && s.specialRaw !== '') ? s.specialRaw : s.special) };
   var fee = MT.amountInt(next.fee), unpaid = MT.amountInt(next.unpaid), binder = MT.amountInt(next.binder);
-  var special = MT.amountInt(next.special);   // v16 — 특강 금액(H열)
-  var total = MT.amountTotal(fee, unpaid, binder, special);
-  // 낙관적 UI: 화면 금액·합계·배지·상단 요약·미리보기·sms 링크를 먼저 즉시 바꿈
-  s.fee = fee; s.unpaid = unpaid; s.binder = binder; s.special = special; s.total = total;
+  var special = MT.amountInt(next.special);   // v16 — 특강 금액(H열 원본)
+  // 낙관적 UI: 화면 금액·합계·배지·상단 요약·미리보기·sms 링크를 먼저 즉시 바꿈 (v22 — 특강 청구 제외면 표시 특강 0원)
+  s.fee = fee; s.unpaid = unpaid; s.binder = binder; s.specialRaw = special;
+  decorateStudent(s);
   ST.editName = '';
   ST.aseq[name] = (ST.aseq[name] || 0) + 1;
   var mySeq = ST.aseq[name];
@@ -823,13 +1035,16 @@ function saveAmounts(name, next) {
   call('apiSaveAmounts', [{ month: ST.month, student: name, tuition: fee, unpaid: unpaid, binder: binder, special: special }], function (r) {
     if (ST.aseq[name] !== mySeq) return;
     var sv = r.student;
-    s.fee = sv.fee; s.unpaid = sv.unpaid; s.binder = sv.binder; s.special = (sv.special != null) ? Number(sv.special) : special; s.total = sv.total;
+    s.fee = sv.fee; s.unpaid = sv.unpaid; s.binder = sv.binder;
+    s.specialRaw = (sv.special != null) ? MT.amountInt(sv.special) : special;
+    decorateStudent(s);
     bumpWrite();
     paintCard(name); updateFilters(); updateSummary(); cacheNow();
     toast(name + ' 학생 금액을 저장했습니다.');
   }, function (r) {
     if (ST.aseq[name] !== mySeq) return;
-    s.fee = prev.fee; s.unpaid = prev.unpaid; s.binder = prev.binder; s.special = prev.special; s.total = prev.total;
+    s.fee = prev.fee; s.unpaid = prev.unpaid; s.binder = prev.binder; s.specialRaw = prev.raw;
+    decorateStudent(s);
     bumpWrite();
     paintCard(name); updateFilters(); updateSummary(); cacheNow();
     toast((r && r.message) || '금액을 저장하지 못했습니다.', true);
@@ -990,6 +1205,7 @@ function togglePaid(name) {
     bumpWrite();
     paintCard(name); updateFilters(); updateSummary(); cacheNow();
     toast(name + ' 학생을 ' + (s.paid ? '💰 입금완료' : '미입금') + '로 표시했습니다.');
+    syncSpecialPaidOnToggle(name, !!r.paid);   // v22 — 통합이면 1·2월 통합 완납 기록 · 해제 시 취소
   }, function (r) {
     if (ST.pseq[name] !== mySeq) return;
     s.paid = prev;
@@ -1768,7 +1984,7 @@ function saveBinders() {
     var s = studentByName(u.student);
     if (!s) return;
     s.binder = MT.amountInt(u.binder);
-    s.total = MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);   // v20 — 특강 포함 합계 유지
+    decorateStudent(s);   // v22 — 특강 포함 합계 · 통합 완납 제외 유지
   });
   bumpWrite();
   hideModal('binderModal');
@@ -1779,7 +1995,7 @@ function saveBinders() {
       var s = studentByName(u.student);
       if (!s) return;
       s.binder = MT.amountInt(u.binder);
-      s.total = (u.total != null) ? Number(u.total) : MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
+      decorateStudent(s);   // v22 — 서버 합계(u.total)는 시트 H열 원본 포함이므로 제외 규칙을 다시 적용
     });
     bumpWrite();
     updateFilters(); renderList(); updateBulkBar(); updateSummary(); cacheNow();
@@ -1788,7 +2004,7 @@ function saveBinders() {
     ST.binder.busy = false;
     updates.forEach(function (u) {
       var s = studentByName(u.student);
-      if (s && prev[u.student]) { s.binder = prev[u.student].binder; s.total = prev[u.student].total; }
+      if (s && prev[u.student]) { s.binder = prev[u.student].binder; decorateStudent(s); }
     });
     bumpWrite();
     updateFilters(); renderList(); updateBulkBar(); updateSummary(); cacheNow();
@@ -1867,38 +2083,50 @@ function specialRowEl(name) {
 function specialRowHtml(s) {
   var name = s.name;
   var cur = MT.specialOf(s);
-  var want = specialWantOf(name);
-  var chg = want !== cur;
+  var excl = !!s.specialExcluded;   // v22 — 통합 완납 · 청구 제외 (2월의 통합 · 1월의 2월) → 편집 잠금
+  var want = excl ? 0 : specialWantOf(name);
+  var chg = !excl && want !== cur;
   var unit = want > 0 ? MT.specialSessions(want) : 0;
   var sess = want === 0 ? '0' : (unit ? String(unit) : '');
-  var directOpen = MT.specialDirectOpen(ST.special.direct[name], want);
-  var needsDirect = MT.specialNeedsDirect(want);
+  var directOpen = !excl && MT.specialDirectOpen(ST.special.direct[name], want);
+  var needsDirect = !excl && MT.specialNeedsDirect(want);
+  var dis = excl ? ' disabled' : '';
   var g = MT.gradeLabel(s.grade);
   var sc = MT.gradeSchool(g);
   var gb = g ? '<span class="gradebadge' + (sc === 'high' ? ' high' : (sc === 'middle' ? ' mid' : '')) + '">' + MT.esc(g) + '</span>' : '';
   var tb = teacherBadgeHtml(s) || '<span class="teacherbadge none">반 미지정</span>';
-  var badgeTxt = want > 0 ? MT.specialRowBadge(want) : '';
-  return '<div class="srow' + (want > 0 ? ' on' : '') + (chg ? ' chg' : '') + '" data-name="' + MT.esc(name) + '">' +
+  var badgeTxt = excl ? specialExclBadgeText(s) : (want > 0 ? MT.specialRowBadge(want) : '');
+  return '<div class="srow' + (excl ? ' excl' : (want > 0 ? ' on' : '')) + (chg ? ' chg' : '') + '" data-name="' + MT.esc(name) + '">' +
     '<div class="smain"><span class="snm">' + MT.esc(name) + '</span>' + gb + tb +
-      '<span class="spcount' + (want > 0 ? ' on' : '') + '" data-spcount>' + MT.esc(badgeTxt) + '</span>' +
+      '<span class="spcount' + (excl ? ' excl' : (want > 0 ? ' on' : '')) + '" data-spcount>' + MT.esc(badgeTxt) + '</span>' +
       '<span class="spchg' + (chg ? '' : ' hidden') + '" data-spchg>' + (chg ? '<i></i>변경됨' : '') + '</span>' +
     '</div>' +
     '<div class="sctl">' +
       '<span class="sessctl">' +
-        '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="-1" aria-label="' + MT.esc(name) + ' 특강 회차 줄이기">−</button>' +
-        '<label class="spfield sess"><input type="text" inputmode="numeric" autocomplete="off" data-spsess="' + MT.esc(name) + '" value="' + MT.esc(sess) + '" placeholder="0" aria-label="' + MT.esc(name) + ' 특강 회차"><span>회</span></label>' +
-        '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="1" aria-label="' + MT.esc(name) + ' 특강 회차 늘리기">+</button>' +
+        '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="-1"' + dis + ' aria-label="' + MT.esc(name) + ' 특강 회차 줄이기">−</button>' +
+        '<label class="spfield sess"><input type="text" inputmode="numeric" autocomplete="off" data-spsess="' + MT.esc(name) + '" value="' + MT.esc(sess) + '" placeholder="0"' + dis + ' aria-label="' + MT.esc(name) + ' 특강 회차"><span>회</span></label>' +
+        '<button type="button" class="sstep" data-spact="step" data-name="' + MT.esc(name) + '" data-d="1"' + dis + ' aria-label="' + MT.esc(name) + ' 특강 회차 늘리기">+</button>' +
       '</span>' +
       '<span class="spwon' + (want > 0 ? ' on' : ' zero') + '" data-spwon="' + MT.esc(name) + '">' + MT.fmtWon(want) + '</span>' +
-      '<button type="button" class="spdirectbtn' + (directOpen ? ' on' : '') + '" data-spact="direct" data-name="' + MT.esc(name) + '" aria-expanded="' + (directOpen ? 'true' : 'false') + '" title="5만 원 단위가 아닌 금액을 직접 입력">✏️ 직접</button>' +
+      '<button type="button" class="spdirectbtn' + (directOpen ? ' on' : '') + '" data-spact="direct" data-name="' + MT.esc(name) + '"' + dis + ' aria-expanded="' + (directOpen ? 'true' : 'false') + '" title="5만 원 단위가 아닌 금액을 직접 입력">✏️ 직접</button>' +
     '</div>' +
     '<div class="spdirectrow' + (directOpen ? '' : ' hidden') + '" data-spdirectrow="' + MT.esc(name) + '">' +
       '<span class="lab">금액 직접 입력</span>' +
-      '<label class="spfield amt"><input type="text" inputmode="numeric" autocomplete="off" data-spamtin="' + MT.esc(name) + '" value="' + MT.digits(want) + '" placeholder="0" aria-label="' + MT.esc(name) + ' 특강 금액"><span>원</span></label>' +
+      '<label class="spfield amt"><input type="text" inputmode="numeric" autocomplete="off" data-spamtin="' + MT.esc(name) + '" value="' + MT.digits(want) + '" placeholder="0"' + dis + ' aria-label="' + MT.esc(name) + ' 특강 금액"><span>원</span></label>' +
       '<span class="spdnote' + (needsDirect ? '' : ' hidden') + '">5만 원 단위가 아닌 금액</span>' +
       '<button type="button" class="btn sm spdirectok' + (needsDirect ? ' hidden' : '') + '" data-spact="direct-close" data-name="' + MT.esc(name) + '">완료</button>' +
     '</div>' +
   '</div>';
+}
+/** v22 — 특강 일괄 입력 행의 청구 제외 배지 글자 */
+function specialExclBadgeText(s) {
+  if (MT.isBothPaid(ST.specialPays[s.name])) return '✅ 1·2월 통합 완납 · 청구 제외';
+  return MT.specialExcludeLabel(ST.month, s.specialKind, false) + ' · 청구 제외';
+}
+/** v22 — 이 학생이 이 달 특강 청구 제외인지 (통합 완납 · 2월의 통합 · 1월의 2월) */
+function specialExcludedOf(name) {
+  var s = studentByName(name);
+  return !!(s && s.specialExcluded);
 }
 function renderSpecialList() {
   var list = specialListStudents();
@@ -1918,12 +2146,14 @@ function renderSpecialList() {
 function paintSpecialRow(name, skip) {
   var row = specialRowEl(name), s = studentByName(name);
   if (!row || !s) return;
-  var want = specialWantOf(name), cur = MT.specialOf(s);
-  var chg = want !== cur;
+  var excl = !!s.specialExcluded;   // v22
+  var want = excl ? 0 : specialWantOf(name), cur = MT.specialOf(s);
+  var chg = !excl && want !== cur;
   var unit = want > 0 ? MT.specialSessions(want) : 0;
-  var directOpen = MT.specialDirectOpen(ST.special.direct[name], want);
-  var needsDirect = MT.specialNeedsDirect(want);
-  row.classList.toggle('on', want > 0);
+  var directOpen = !excl && MT.specialDirectOpen(ST.special.direct[name], want);
+  var needsDirect = !excl && MT.specialNeedsDirect(want);
+  row.classList.toggle('excl', excl);
+  row.classList.toggle('on', !excl && want > 0);
   row.classList.toggle('chg', chg);
   var sessEl = row.querySelector('[data-spsess]');
   var amtEl = row.querySelector('[data-spamtin]');
@@ -1942,7 +2172,7 @@ function paintSpecialRow(name, skip) {
     wonEl.classList.toggle('on', want > 0);
     wonEl.classList.toggle('zero', want === 0);
   }
-  if (cntEl) { cntEl.textContent = want > 0 ? MT.specialRowBadge(want) : ''; cntEl.classList.toggle('on', want > 0); }
+  if (cntEl) { cntEl.textContent = excl ? specialExclBadgeText(s) : (want > 0 ? MT.specialRowBadge(want) : ''); cntEl.classList.toggle('on', !excl && want > 0); cntEl.classList.toggle('excl', excl); }
   if (chgEl) { chgEl.classList.toggle('hidden', !chg); chgEl.innerHTML = chg ? '<i></i>변경됨' : ''; }
   if (drow) drow.classList.toggle('hidden', !directOpen);
   if (dbtn) { dbtn.classList.toggle('on', directOpen); dbtn.setAttribute('aria-expanded', directOpen ? 'true' : 'false'); }
@@ -1967,12 +2197,15 @@ function applySpecialBulk(n) {
   if (!list.length) { toast('지금 보이는 학생이 없습니다. 필터나 검색을 확인해 주세요.', true); return; }
   var k = Math.max(0, Math.round(Number(n) || 0));
   var amt = k * MT.SPECIAL_UNIT;
-  list.forEach(function (s) { ST.special.sel[s.name] = amt; });
+  var targets = list.filter(function (s) { return !s.specialExcluded; });   // v22 — 통합 완납·청구 제외 학생은 건너뜀
+  if (!targets.length) { toast('청구 제외(통합 완납 등) 학생뿐이라 적용할 학생이 없습니다.', true); return; }
+  targets.forEach(function (s) { ST.special.sel[s.name] = amt; });
   renderSpecialList();
-  toast('보이는 학생 ' + list.length + '명에게 ' + MT.sessionChipLabel(k) + ' · ' + MT.fmtWon(amt) + ' 적용 — 저장하기를 누르면 저장됩니다.');
+  toast('보이는 학생 ' + targets.length + '명에게 ' + MT.sessionChipLabel(k) + ' · ' + MT.fmtWon(amt) + ' 적용 — 저장하기를 누르면 저장됩니다.' + (targets.length < list.length ? ' (청구 제외 ' + (list.length - targets.length) + '명 건너뜀)' : ''));
 }
 /** v17 — 행의 ✏️ 직접 버튼: 금액 직접 입력칸 펼치기/접기 (5만원 단위 아니면 자동으로 펼쳐진 상태 유지) */
 function specialToggleDirect(name) {
+  if (specialExcludedOf(name)) return;   // v22 — 청구 제외 학생은 편집 잠금
   var open = MT.specialDirectOpen(ST.special.direct[name], specialWantOf(name));
   ST.special.direct[name] = !open;
   paintSpecialRow(name);
@@ -1984,6 +2217,7 @@ function specialToggleDirect(name) {
 }
 /** 학생별 회차 칸 입력 → 금액 = 회차 × 50,000원 자동 계산 */
 function specialSetSessions(name, raw) {
+  if (specialExcludedOf(name)) return;
   var d = MT.digits(raw);
   var k = d === '' ? 0 : Math.min(99, Number(d) || 0);
   ST.special.sel[name] = k * MT.SPECIAL_UNIT;
@@ -1992,6 +2226,7 @@ function specialSetSessions(name, raw) {
 }
 /** 학생별 금액 칸 직접 입력 → 회차 칸 역산(50,000원 단위 아니면 빈칸) */
 function specialSetAmount(name, raw) {
+  if (specialExcludedOf(name)) return;
   var d = MT.digits(raw);
   var amt = MT.amountInt(d);
   ST.special.sel[name] = amt;
@@ -2000,7 +2235,7 @@ function specialSetAmount(name, raw) {
   updateSpecialFoot();
 }
 function specialStep(name, delta) {
-  if (ST.special.busy) return;
+  if (ST.special.busy || specialExcludedOf(name)) return;
   var cur = MT.specialSessions(specialWantOf(name)) || 0;
   var next = Math.max(0, Math.min(99, cur + Number(delta || 0)));
   ST.special.sel[name] = next * MT.SPECIAL_UNIT;
@@ -2015,7 +2250,7 @@ function saveSpecials() {
   var prev = {};
   updates.forEach(function (u) {
     var s = studentByName(u.student);
-    if (s) prev[u.student] = { special: MT.specialOf(s), total: Number(s.total) || 0 };
+    if (s) prev[u.student] = { raw: MT.amountInt((s.specialRaw != null && s.specialRaw !== '') ? s.specialRaw : s.special) };
   });
   ST.special.busy = true;
   updateSpecialFoot();
@@ -2023,8 +2258,8 @@ function saveSpecials() {
   updates.forEach(function (u) {
     var s = studentByName(u.student);
     if (!s) return;
-    s.special = MT.amountInt(u.amount);
-    s.total = MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
+    s.specialRaw = MT.amountInt(u.amount);   // v22 — H열 원본 특강 금액
+    decorateStudent(s);
   });
   bumpWrite();
   hideModal('specialModal');
@@ -2034,8 +2269,8 @@ function saveSpecials() {
     (r.updated || []).forEach(function (u) {
       var s = studentByName(u.student);
       if (!s) return;
-      s.special = MT.amountInt(u.special);
-      s.total = (u.total != null) ? Number(u.total) : MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
+      s.specialRaw = MT.amountInt(u.special);
+      decorateStudent(s);
     });
     bumpWrite();
     updateFilters(); renderList(); updateBulkBar(); updateSummary(); cacheNow();
@@ -2044,7 +2279,7 @@ function saveSpecials() {
     ST.special.busy = false;
     updates.forEach(function (u) {
       var s = studentByName(u.student);
-      if (s && prev[u.student]) { s.special = prev[u.student].special; s.total = prev[u.student].total; }
+      if (s && prev[u.student]) { s.specialRaw = prev[u.student].raw; decorateStudent(s); }
     });
     bumpWrite();
     updateFilters(); renderList(); updateBulkBar(); updateSummary(); cacheNow();
@@ -2058,7 +2293,7 @@ function saveSpecials() {
 /** 서버 apiGetProgressSpecialCounts 결과 items → 미리보기 행 (현재 ST.students 의 특강 금액을 기존값으로 사용) */
 function specialProgRows() {
   if (!ST.special.prog) return [];
-  return MT.progressSpecialRows(ST.special.prog.items, ST.students);
+  return MT.progressSpecialRows(ST.special.prog.items, ST.students, ST.month);   // v22 — 통합 완납·청구 제외 판정
 }
 /** 기간 칩 3종(1월 · 2월 · 1·2월 전체)과 불러오기 버튼 상태 */
 function renderProgRange() {
@@ -2073,21 +2308,31 @@ function renderProgRange() {
 }
 /** 미리보기 행 하나: [✓] 학생명 · N회(결석 M회 제외) · 기존 0원 → 새 250,000원 (명단 없음은 배지 + 비활성) */
 function progRowHtml(r) {
-  var on = !!ST.special.progSel[r.student] && r.inMonthSheet;
-  var cls = 'prow' + (on ? ' on' : '') + (r.inMonthSheet ? '' : ' nomatch') + (r.inMonthSheet && !r.changed ? ' same' : '');
+  var excl = !!r.excluded && r.inMonthSheet;   // v22 — 통합 완납 · 청구 제외 → 기본 체크 해제 + 잠금
+  var on = !!ST.special.progSel[r.student] && r.inMonthSheet && !excl;
+  var cls = 'prow' + (on ? ' on' : '') + (r.inMonthSheet ? '' : ' nomatch') + (r.inMonthSheet && !r.changed && !excl ? ' same' : '') + (excl ? ' excl' : '');
   var badge = r.inMonthSheet ? '' : '<span class="pbadge nomatch" data-pnomatch>명단 없음</span>';
+  var exBadge = excl ? '<span class="pbadge pexcl" data-pexcl>' + MT.esc(r.excludeText) + '</span>' : '';
   var mk = r.makeupCount > 0 ? '<span class="pbadge makeup">보강 ' + r.makeupCount + '회 포함</span>' : '';
   var multi = MT.parseProgressRange(ST.special.range).indexOf('~') >= 0;
   var br = multi ? MT.progressMonthBreakdown(r.monthCounts) : '';
   var sub = br ? '<span class="pbreak">' + MT.esc(br) + '</span>' : '';
-  var arrow = r.inMonthSheet
-    ? '<span class="parrow" data-parrow><span class="pold">기존 ' + MT.fmtWon(r.currentSpecial) + '</span> → <span class="pnew' + (r.changed ? ' on' : '') + '">새 ' + MT.fmtWon(r.amount) + '</span></span>'
-    : '<span class="parrow pnomatch" data-parrow>현재 ' + MT.esc(ST.month) + ' 명단에 없어 반영할 수 없습니다.</span>';
+  var arrow = excl
+    ? '<span class="parrow pexcl" data-parrow>' + (r.bothPaid ? '1·2월 통합 완납 — 2월 특강 청구에서 제외됩니다.' : '이 달 특강 청구에서 제외됩니다.') + '</span>'
+    : (r.inMonthSheet
+      ? '<span class="parrow" data-parrow><span class="pold">기존 ' + MT.fmtWon(r.currentSpecial) + '</span> → <span class="pnew' + (r.changed ? ' on' : '') + '">새 ' + MT.fmtWon(r.amount) + '</span></span>'
+      : '<span class="parrow pnomatch" data-parrow>현재 ' + MT.esc(ST.month) + ' 명단에 없어 반영할 수 없습니다.</span>');
   return '<label class="' + cls + '" data-prow="' + MT.esc(r.student) + '">' +
-    '<input type="checkbox" class="pchk" data-progchk="' + MT.esc(r.student) + '"' + (on ? ' checked' : '') + ((!r.inMonthSheet || ST.special.progBusy) ? ' disabled' : '') + ' aria-label="' + MT.esc(r.student) + ' 특강 금액 반영">' +
-    '<span class="pmain"><span class="pname">' + MT.esc(r.student) + '</span>' + badge + mk +
+    '<input type="checkbox" class="pchk" data-progchk="' + MT.esc(r.student) + '"' + (on ? ' checked' : '') + ((!r.inMonthSheet || ST.special.progBusy || excl) ? ' disabled' : '') + ' aria-label="' + MT.esc(r.student) + ' 특강 금액 반영">' +
+    '<span class="pmain"><span class="pname">' + MT.esc(r.student) + '</span>' + badge + exBadge + mk +
       '<span class="pcount">' + MT.esc(r.text) + '</span>' + sub + arrow + '</span>' +
     '</label>';
+}
+/** v22 — 이번 미리보기에서 청구 제외(통합 완납 등)된 명단 학생 수 */
+function progExcludedCount(rows) {
+  var n = 0;
+  (rows || []).forEach(function (r) { if (r && r.inMonthSheet && r.excluded) n++; });
+  return n;
 }
 /** 결과 영역 — 초기 안내 / 불러오는 중 / 빈 안내 / 미리보기 목록 + 선택 요약 + 특강 금액 반영 버튼 */
 function renderProgResult() {
@@ -2105,7 +2350,7 @@ function renderProgResult() {
   var sm = MT.progressSpecialSummary(rows, ST.special.progSel);
   box.innerHTML = '<div class="proglist">' + rows.map(progRowHtml).join('') + '</div>' +
     '<div class="progfoot">' +
-      '<span class="proginfo" data-proginfo>선택 ' + sm.checked + '명 · ' + MT.fmtWon(sm.sum) + (sm.unmatched ? ' · 명단 없음 ' + sm.unmatched + '명' : '') + '</span>' +
+      '<span class="proginfo" data-proginfo>선택 ' + sm.checked + '명 · ' + MT.fmtWon(sm.sum) + (sm.unmatched ? ' · 명단 없음 ' + sm.unmatched + '명' : '') + (progExcludedCount(rows) ? ' · 청구 제외 ' + progExcludedCount(rows) + '명' : '') + '</span>' +
       '<button type="button" class="btn primary sm" id="progApply" data-progact="apply"' + ((!sm.checked || ST.special.progBusy) ? ' disabled' : '') + '>' + (ST.special.progBusy ? '반영하는 중…' : '특강 금액 반영') + '</button>' +
     '</div>';
 }
@@ -2129,7 +2374,7 @@ function loadProgressSpecials() {
       unitPrice: r.unitPrice || MT.SPECIAL_UNIT, items: items,
       unmatched: r.unmatched || [], totalRows: r.totalRows || 0, count: (r.count != null ? r.count : items.length)
     };
-    var rows = MT.progressSpecialRows(items, ST.students);
+    var rows = MT.progressSpecialRows(items, ST.students, ST.month);   // v22 — 통합 완납은 기본 체크 해제
     ST.special.progSel = {};
     rows.forEach(function (row) { if (row.checked) ST.special.progSel[row.student] = true; });
     renderProgRange(); renderProgResult();
@@ -2149,7 +2394,7 @@ function applyProgressSpecials() {
   var prev = {};
   updates.forEach(function (u) {
     var s = studentByName(u.student);
-    if (s) prev[u.student] = { special: MT.specialOf(s), total: Number(s.total) || 0 };
+    if (s) prev[u.student] = { raw: MT.amountInt((s.specialRaw != null && s.specialRaw !== '') ? s.specialRaw : s.special) };
   });
   ST.special.progBusy = true;
   renderProgRange(); renderProgResult();
@@ -2157,9 +2402,9 @@ function applyProgressSpecials() {
   updates.forEach(function (u) {
     var s = studentByName(u.student);
     if (!s) return;
-    s.special = MT.amountInt(u.amount);
-    s.total = MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
-    ST.special.sel[u.student] = s.special;
+    s.specialRaw = MT.amountInt(u.amount);
+    decorateStudent(s);
+    ST.special.sel[u.student] = MT.specialOf(s);
   });
   bumpWrite();
   updateFilters(); renderList(); updateBulkBar(); updateSummary(); renderSpecialList(); cacheNow();
@@ -2167,9 +2412,9 @@ function applyProgressSpecials() {
     (r.updated || []).forEach(function (u) {
       var s = studentByName(u.student);
       if (!s) return;
-      s.special = MT.amountInt(u.special);
-      s.total = (u.total != null) ? Number(u.total) : MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
-      ST.special.sel[u.student] = s.special;
+      s.specialRaw = MT.amountInt(u.special);
+      decorateStudent(s);
+      ST.special.sel[u.student] = MT.specialOf(s);
     });
     ST.special.progBusy = false;
     ST.special.progSel = {};
@@ -2187,7 +2432,7 @@ function applyProgressSpecials() {
     ST.special.progBusy = false;
     updates.forEach(function (u) {
       var s = studentByName(u.student);
-      if (s && prev[u.student]) { s.special = prev[u.student].special; s.total = prev[u.student].total; ST.special.sel[u.student] = s.special; }
+      if (s && prev[u.student]) { s.specialRaw = prev[u.student].raw; decorateStudent(s); ST.special.sel[u.student] = MT.specialOf(s); }
     });
     bumpWrite();
     updateFilters(); renderList(); updateBulkBar(); updateSummary(); renderSpecialList(); cacheNow();
@@ -2489,7 +2734,7 @@ function bindEvents() {
     if (!t || !t.getAttribute || !t.hasAttribute('data-progchk')) return;
     var pnm = t.getAttribute('data-progchk');
     var prow = specialProgRows().filter(function (r) { return r.student === pnm; })[0];
-    if (!prow || !prow.inMonthSheet) return;
+    if (!prow || !prow.inMonthSheet || prow.excluded) { renderProgResult(); return; }   // v22 — 청구 제외는 체크 불가
     if (t.checked) ST.special.progSel[pnm] = true; else delete ST.special.progSel[pnm];
     renderProgResult();
   });
@@ -2625,6 +2870,8 @@ function bindEvents() {
     }
     if (act === 'paid') { togglePaid(name); return; }   // v15 — 💰 입금완료 토글
     if (act === 'inctoggle') { toggleIncludeSpecial(name); return; }   // v21 — 학생별 ❄️ 특강 포함 토글 (정규 모드)
+    if (act === 'spkind') { toggleSpecialKind(name, t.getAttribute('data-kind')); return; }   // v22 — 3버튼 세그먼트 (1월 · 2월 · 통합)
+    if (act === 'bothcancel') { cancelBothPaid(name); return; }   // v22 — 통합 완납 취소
     if (act === 'sms') {
       var phone = phoneOf(name);
       if (!MT.digits(phone)) { ev.preventDefault(); toast('연락처를 먼저 입력해 주세요.', true); return; }

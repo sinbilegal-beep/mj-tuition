@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v21';
+  MT.APPVER = 'v22';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -367,7 +367,7 @@
       lines.push('교육비: ' + MT.fmtWon(stu.fee));
       lines.push('미납: ' + MT.fmtWon(stu.unpaid));
       lines.push('바인더: ' + MT.fmtWon(stu.binder));
-      var spg = (mode === 'combined' || inc) ? MT.specialGroupLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 한 줄 · v21 — 정규라도 이 학생 특강 포함이면
+      var spg = (mode === 'combined' || inc) ? MT.specialGroupLine(stu.special, stu.specialKind) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 한 줄 · v21 — 정규라도 이 학생 특강 포함이면 · v22 — 청구 구분(1월/2월/통합)
       if (spg) lines.push(spg);
     });
     lines.push('');
@@ -501,7 +501,7 @@
     lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
     lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
     var inc = (mode === 'regular') && !!o.includeSpecial;   // v21 — 정규 모드 + 이 학생 특강 포함
-    var spLine = (mode === 'combined' || inc) ? MT.specialLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 '▶ 특강(4회): 200,000원' · v21 — 정규 포함 시
+    var spLine = (mode === 'combined' || inc) ? MT.specialLine(stu.special, stu.specialKind) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 '▶ 특강(4회): 200,000원' · v21 — 정규 포함 시 · v22 — 청구 구분
     if (spLine) lines.push(spLine);
     lines.push('--------------------');
     lines.push('✔ 합계: ' + MT.fmtWon(MT.modeTotalFor(stu, mode, inc)));
@@ -539,7 +539,7 @@
       lines.push('교육비: ' + MT.fmtWon(stu.fee));
       lines.push('미납: ' + MT.fmtWon(stu.unpaid));
       lines.push('바인더: ' + MT.fmtWon(stu.binder));
-      var spg = (mode === 'combined' || inc) ? MT.specialGroupLine(stu.special) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 · v21 — 정규라도 이 학생 특강 포함이면
+      var spg = (mode === 'combined' || inc) ? MT.specialGroupLine(stu.special, stu.specialKind) : '';   // v16 — 합산 모드에서 특강 > 0 일 때만 · v21 — 정규라도 이 학생 특강 포함이면 · v22 — 청구 구분
       if (spg) lines.push(spg);
     });
     lines.push('');
@@ -586,22 +586,28 @@
     return k + '회(' + man + '만)';
   };
   /** 특강 라벨 — 50,000원 단위면 '특강 (4회)', 아니면 '특강' */
-  MT.specialLabel = function (amount) {
+  MT.specialLabel = function (amount, kind) {
     var n = MT.specialSessions(amount);
+    var k = MT.parseSpecialKind(kind);
+    if (k) return '특강 (' + MT.specialKindLabel(k) + (n ? ' · ' + n + '회' : '') + ')';
     return n ? ('특강 (' + n + '회)') : '특강';
   };
   /** 일반·리마인드 문자 줄: '▶ 특강(4회): 200,000원' / '▶ 특강: 123,456원' — 0원이면 빈 문자열(줄 없음) */
-  MT.specialLine = function (amount) {
+  MT.specialLine = function (amount, kind) {
     var v = MT.amountInt(amount);
     if (!v) return '';
     var n = MT.specialSessions(v);
+    var k = MT.parseSpecialKind(kind);
+    if (k) return '▶ 특강(' + MT.specialKindLabel(k) + (n ? ' · ' + n + '회' : '') + '): ' + MT.fmtWon(v);
     return '▶ 특강' + (n ? '(' + n + '회)' : '') + ': ' + MT.fmtWon(v);
   };
   /** 형제 합본 학생 블록 줄: '특강(4회): 200,000원' / '특강: 123,456원' — 0원이면 빈 문자열 */
-  MT.specialGroupLine = function (amount) {
+  MT.specialGroupLine = function (amount, kind) {
     var v = MT.amountInt(amount);
     if (!v) return '';
     var n = MT.specialSessions(v);
+    var k = MT.parseSpecialKind(kind);
+    if (k) return '특강(' + MT.specialKindLabel(k) + (n ? ' · ' + n + '회' : '') + '): ' + MT.fmtWon(v);
     return '특강' + (n ? '(' + n + '회)' : '') + ': ' + MT.fmtWon(v);
   };
   /** 특강이 있는(특강 > 0) 학생 수 */
@@ -730,8 +736,9 @@
     return Number(s.slice(5, 7)) + '월';
   };
   /** 서버 apiGetProgressSpecialCounts items → 미리보기 행 (명단 있는 학생 먼저 · 변경 있는 학생 먼저 · 이름순, 명단 없음은 뒤로)
-   *  행: { student, count, amount, absentCount, makeupCount, monthCounts, inMonthSheet, currentSpecial, changed, checked, text } */
-  MT.progressSpecialRows = function (items, students) {
+   *  행: { student, count, amount, absentCount, makeupCount, monthCounts, inMonthSheet, currentSpecial, changed, checked, text }
+   *  v22 — month(보는 월) 를 넘기면 통합 완납(bothPaid) · 청구 제외(2월의 통합 · 1월의 2월) 학생은 excluded:true · checked:false 로 안전하게 막습니다. */
+  MT.progressSpecialRows = function (items, students, month) {
     var cur = {};
     (students || []).forEach(function (s) { if (s && s.name) cur[s.name] = MT.specialOf(s); });
     var rows = [];
@@ -743,10 +750,16 @@
       var existing = inSheet ? cur[it.student] : Math.max(0, Math.round(Number(it.currentSpecial) || 0));
       var absent = Math.max(0, Math.round(Number(it.absentCount) || 0));
       var makeup = Math.max(0, Math.round(Number(it.makeupCount) || 0));
+      var bothPaid = !!it.bothPaid;   // v22 — 통합 완납
+      var kind = MT.parseSpecialKind(it.kind);
+      var excluded = bothPaid || MT.isSpecialExcluded(month || '', kind, false);
       rows.push({
         student: it.student, count: count, amount: amount, absentCount: absent, makeupCount: makeup,
         monthCounts: it.monthCounts || {}, inMonthSheet: inSheet, currentSpecial: existing,
-        changed: inSheet && existing !== amount, checked: inSheet && existing !== amount,
+        changed: inSheet && !excluded && existing !== amount, checked: inSheet && !excluded && existing !== amount,
+        bothPaid: bothPaid, kind: kind, excluded: excluded,
+        excludeText: bothPaid ? '✅ 통합 완납 (청구 제외)' : (excluded ? (kind === '통합' ? '❄️ 1·2월 통합 · 청구 제외' : '❄️ 2월 청구 예정') : ''),
+        janCount: Math.max(0, Math.round(Number(it.janCount) || 0)), febCount: Math.max(0, Math.round(Number(it.febCount) || 0)), totalCount: Math.max(0, Math.round(Number(it.totalCount) || 0)),
         text: count + '회(결석 ' + absent + '회 제외)'
       });
     });
@@ -761,7 +774,7 @@
   MT.progressSpecialUpdates = function (rows, sel) {
     var out = [];
     (rows || []).forEach(function (r) {
-      if (!r || !r.inMonthSheet) return;
+      if (!r || !r.inMonthSheet || r.excluded) return;   // v22 — 통합 완납·청구 제외 학생은 반영하지 않음
       if (!sel || !sel[r.student]) return;
       out.push({ student: r.student, amount: r.amount });
     });
@@ -829,14 +842,18 @@
     return (students || []).filter(function (s) { return s && s.name && MT.specialOf(s) > 0; });
   };
   /** 특강 전용 문자의 특강 금액 줄: 5만원 단위면 '▶ 특강: 9회 × 50,000원 = 450,000원' · 아니면 '▶ 특강: 123,456원' */
-  MT.specialPayLine = function (amount) {
+  MT.specialPayLine = function (amount, kind) {
     var v = MT.amountInt(amount);
+    var k = MT.parseSpecialKind(kind);
+    if (k && v) return MT.specialLine(v, k);   // v22 — ▶ 특강(1·2월 통합 · 16회): 800,000원
     var n = MT.specialSessions(v);
     return n ? ('▶ 특강: ' + n + '회 × 50,000원 = ' + MT.fmtWon(v)) : ('▶ 특강: ' + MT.fmtWon(v));
   };
   /** 특강 전용 합본 문자의 학생 블록 줄: '특강: 9회 × 50,000원 = 450,000원' · 아니면 '특강: 123,456원' */
-  MT.specialGroupPayLine = function (amount) {
+  MT.specialGroupPayLine = function (amount, kind) {
     var v = MT.amountInt(amount);
+    var k = MT.parseSpecialKind(kind);
+    if (k && v) return MT.specialGroupLine(v, k);
     var n = MT.specialSessions(v);
     return n ? ('특강: ' + n + '회 × 50,000원 = ' + MT.fmtWon(v)) : ('특강: ' + MT.fmtWon(v));
   };
@@ -854,7 +871,7 @@
     lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
     lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
     if (inc) {
-      var spLine = MT.specialLine(stu.special);   // v21 — 특강 포함일 때만 '▶ 특강(9회): 450,000원'
+      var spLine = MT.specialLine(stu.special, stu.specialKind);   // v21 — 특강 포함일 때만 '▶ 특강(9회): 450,000원' · v22 — 청구 구분
       if (spLine) lines.push(spLine);
     }
     lines.push('--------------------');
@@ -898,7 +915,7 @@
     var lines = [];
     lines.push(String(stu.name || '') + ' 학생의 겨울방학 특강 교육비 안내입니다.');
     lines.push('');
-    lines.push(MT.specialPayLine(stu.special));
+    lines.push(MT.specialPayLine(stu.special, stu.specialKind));
     var memo = String(o.memo || '').trim();
     var contents = [];
     (o.templates || []).forEach(function (t) {
@@ -944,7 +961,7 @@
       if (i > 0) lines.push('');
       total += MT.specialOf(stu);
       lines.push('▶ ' + String(stu.name || ''));
-      lines.push(MT.specialGroupPayLine(stu.special));
+      lines.push(MT.specialGroupPayLine(stu.special, stu.specialKind));
     });
     lines.push('');
     lines.push('---');
@@ -1027,6 +1044,140 @@
     var v = MT.amountInt(amount);
     return on ? ('✅ ❄️ 특강 포함됨 ' + MT.fmtWon(v)) : ('❄️ 특강 별도 ' + MT.fmtWon(v) + ' · 포함하기');
   };
+
+  /* ───── v22 · ❄️ 특강 청구 구분 (1월 / 2월 / 통합) · 통합 완납(다음 달 2월 이중 청구 방지) ───── */
+  /** 카드 3버튼 세그먼트 순서 — 1월 · 2월 · 통합(1·2월) */
+  MT.SPECIAL_KINDS = ['1월', '2월', '통합'];
+  /** 겨울방학 특강 기간 (진도앱 특강일정 날짜 YYYY-MM) */
+  MT.WINTER_JAN = '2027-01';
+  MT.WINTER_FEB = '2027-02';
+  /** 저장된 청구 구분 값 정리 — '1월' | '2월' | '통합' 만 인정, 나머지는 '' */
+  MT.parseSpecialKind = function (raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    return (s === '1월' || s === '2월' || s === '통합') ? s : '';
+  };
+  /** 문자·라벨용 구분 이름 — '통합' → '1·2월 통합' · '1월'/'2월' 그대로 · 없으면 '' */
+  MT.specialKindLabel = function (kind) {
+    var k = MT.parseSpecialKind(kind);
+    return k === '통합' ? '1·2월 통합' : k;
+  };
+  /** 구분 추정 — 저장된 구분이 없을 때 금액과 횟수로 판단: 1월 횟수×5만 = 1월 · 2월 = 2월 · 1·2월 합 = 통합 */
+  MT.specialKindFromAmounts = function (amount, counts) {
+    var amt = MT.amountInt(amount);
+    if (!amt || !counts) return '';
+    var jc = Math.round(Number(counts.janCount) || 0), fc = Math.round(Number(counts.febCount) || 0), tc = Math.round(Number(counts.totalCount) || 0);
+    var ja = MT.amountInt(counts.janAmount), fa = MT.amountInt(counts.febAmount), ta = MT.amountInt(counts.totalAmount);
+    if (jc > 0 && amt === ja && !(fc > 0 && ja === fa)) return '1월';
+    if (fc > 0 && amt === fa && !(jc > 0 && ja === fa)) return '2월';
+    if (tc > 0 && amt === ta) return '통합';
+    if (jc > 0 && amt > ja) return '통합';   // 1월분보다 많이 청구됨(예: 2월 횟수가 바뀌어 800,000 vs 8+7회 750,000) → 1·2월 통합 청구로 봄
+    return '';
+  };
+  /** apiGetProgressSpecialCounts items → { 이름: { janCount, febCount, totalCount, janAmount, febAmount, totalAmount } } */
+  MT.specialCountsMap = function (items) {
+    var m = {};
+    (items || []).forEach(function (it) {
+      if (!it || !it.student) return;
+      var jc = Math.max(0, Math.round(Number(it.janCount) || 0));
+      var fc = Math.max(0, Math.round(Number(it.febCount) || 0));
+      var tc = (it.totalCount != null) ? Math.max(0, Math.round(Number(it.totalCount) || 0)) : jc + fc;
+      var u = MT.SPECIAL_UNIT;
+      m[String(it.student).trim()] = {
+        janCount: jc, febCount: fc, totalCount: tc,
+        janAmount: (it.janAmount != null) ? Math.max(0, Math.round(Number(it.janAmount) || 0)) : jc * u,
+        febAmount: (it.febAmount != null) ? Math.max(0, Math.round(Number(it.febAmount) || 0)) : fc * u,
+        totalAmount: (it.totalAmount != null) ? Math.max(0, Math.round(Number(it.totalAmount) || 0)) : tc * u,
+        kind: MT.parseSpecialKind(it.kind)   // v22 — 서버가 1월 탭 금액으로 추정 포함
+      };
+    });
+    return m;
+  };
+  /** 보는 월 기준 이 학생의 특강 청구 구분 — 2월에는 통합이 아니면 '2월'(2월 분 청구) · 저장 구분이 없으면 금액·횟수로 추정 */
+  MT.specialKindFor = function (month, kind, amount, counts) {
+    var m = String(month == null ? '' : month).trim();
+    var k = MT.parseSpecialKind(kind);
+    var amt = MT.amountInt(amount);
+    var winter = (m === '1월' || m === '2월');   // v22 — 1월·2월 보기에서만 금액·1월 탭 금액으로 구분을 추정 (다른 달은 저장된 구분만)
+    if (!k && winter && amt > 0 && counts) k = MT.specialKindFromAmounts(amt, counts);
+    if (!k && winter && counts && counts.kind) k = counts.kind;   // v22 — 서버가 1월 탭 H열 금액으로 추정한 구분 (기록 없는 통합 학생을 2월에 자동 제외)
+    if (m === '2월') return (k === '통합') ? '통합' : '2월';
+    return k;
+  };
+  /** 구분을 골랐을 때 그 달 탭 H열에 저장할 특강 금액 — 1월·2월만 금액을 정합니다 (다른 달은 null: 구분만 저장)
+   *   · 1월: 1월 → 1월 횟수×5만 · 통합 → 1·2월 합 · 2월 → 0원(2월 청구 예정)
+   *   · 2월: 통합 → 0원(이미 1월에 청구 · 제외) · 그 외 → 2월 횟수×5만 (1월만 결제한 경우에도 2월 정상 청구) */
+  MT.specialAmountForKind = function (month, kind, counts) {
+    if (!counts) return null;
+    var m = String(month == null ? '' : month).trim();
+    var k = MT.parseSpecialKind(kind);
+    if (m === '2월') return (k === '통합') ? 0 : MT.amountInt(counts.febAmount);
+    if (m === '1월') return (k === '2월') ? 0 : (k === '통합' ? MT.amountInt(counts.totalAmount) : MT.amountInt(counts.janAmount));
+    return null;
+  };
+  /** 이 달 그 구분의 특강 청구가 제외되는지 — 2월의 통합(이미 1월에서 1·2월 통합 청구 · 완납 포함) · 1월의 2월(2월 청구 예정) */
+  MT.isSpecialExcluded = function (month, kind, bothPaid) {
+    var m = String(month == null ? '' : month).trim();
+    var k = MT.parseSpecialKind(kind);
+    if (m === '2월') return k === '통합' || !!bothPaid;
+    if (m === '1월') return k === '2월';
+    return false;
+  };
+  /** 제외 배지 글자 — 통합 완납 · 1·2월 통합(1월 청구) · 2월 청구 예정 */
+  MT.specialExcludeLabel = function (month, kind, bothPaid) {
+    var m = String(month == null ? '' : month).trim();
+    var k = MT.parseSpecialKind(kind);
+    if (bothPaid) return '✅ 1·2월 통합 완납';
+    if (k === '통합') return (m === '2월') ? '❄️ 1·2월 통합 · 1월 청구' : '❄️ 1·2월 통합';
+    if (k === '2월') return (m === '1월') ? '❄️ 2월 청구 예정' : '❄️ 2월';
+    return '';
+  };
+  /** 그 달 입금완료를 누를 때 기록할 특강 완납 구분(결제구분) — 청구할 특강이 없으면 '' */
+  MT.billKindForMonth = function (month, kind) {
+    var m = String(month == null ? '' : month).trim();
+    var k = MT.parseSpecialKind(kind);
+    if (m === '2월') return k === '통합' ? '' : '2월';
+    if (m === '1월') return k === '2월' ? '' : k;
+    return k;
+  };
+  /** 서버 apiLoad specialPays 배열 → { 학생: record } (구분·완납구분이 모두 빈 기록은 건너뜀) */
+  MT.specialPayMap = function (records) {
+    var m = {};
+    (records || []).forEach(function (r) {
+      if (!r || !r.student) return;
+      var nm = String(r.student).trim();
+      var kind = MT.parseSpecialKind(r.kind), paidKind = MT.parseSpecialKind(r.paidKind);
+      if (!nm || (!kind && !paidKind)) return;
+      if (m[nm]) return;   // 같은 학생이 여러 번 오면 첫 행 기준 (서버도 학생별 한 행)
+      m[nm] = {
+        student: nm, kind: kind, paidKind: paidKind,
+        paidMonth: String(r.paidMonth == null ? '' : r.paidMonth).trim(),
+        amount: MT.amountInt(r.amount),
+        paidAt: String(r.paidAt == null ? '' : r.paidAt).trim()
+      };
+    });
+    return m;
+  };
+  /** 통합 완납 여부 — 완납구분이 '통합' */
+  MT.isBothPaid = function (rec) { return !!(rec && MT.parseSpecialKind(rec.paidKind) === '통합'); };
+  /** 특강 완납 배지 글자 — '✅ 1·2월 통합 완납' · '✅ 1월 특강 완납' · '✅ 2월 특강 완납' · 없으면 '' */
+  MT.specialPaidBadge = function (rec) {
+    var pk = MT.parseSpecialKind(rec && rec.paidKind);
+    if (!pk) return '';
+    return pk === '통합' ? '✅ 1·2월 통합 완납' : ('✅ ' + pk + ' 특강 완납');
+  };
+  /** 3버튼 세그먼트 버튼 글자 — '1월 8회 400,000원' · '2월 8회 400,000원' · '통합 16회 800,000원' (횟수 모르면 구분 이름만) */
+  MT.specialKindBtnText = function (kind, counts) {
+    var k = MT.parseSpecialKind(kind);
+    if (!k) return '';
+    if (!counts) return k;
+    var cnt = k === '통합' ? counts.totalCount : (k === '1월' ? counts.janCount : counts.febCount);
+    var amt = k === '통합' ? counts.totalAmount : (k === '1월' ? counts.janAmount : counts.febAmount);
+    cnt = Math.max(0, Math.round(Number(cnt) || 0));
+    amt = Math.max(0, Math.round(Number(amt) || 0));
+    return k + ' ' + cnt + '회 ' + MT.fmtWon(amt);
+  };
+  /** 특강 구분 배지 라벨 — '특강 (1월 · 8회)' · '특강 (1·2월 통합 · 16회)' (없으면 specialLabel 그대로) */
+  MT.specialLabelWithKind = function (amount, kind) { return MT.specialLabel(amount, kind); };
 
   /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */
   /** 빠른 메모 칩 목록 localStorage 키 · 기본 프리셋 4개 · 구분자 · 최대 길이 */
@@ -1347,7 +1498,7 @@
     lines.push('▶ 교육비: ' + MT.fmtWon(stu.fee));
     lines.push('▶ 미납: ' + MT.fmtWon(stu.unpaid));
     lines.push('▶ 바인더: ' + MT.fmtWon(stu.binder));
-    var spLine = MT.specialLine(stu.special);   // v16 — 특강 > 0 일 때만 '▶ 특강(4회): 200,000원'
+    var spLine = MT.specialLine(stu.special, stu.specialKind);   // v16 — 특강 > 0 일 때만 '▶ 특강(4회): 200,000원' · v22 — 청구 구분
     if (spLine) lines.push(spLine);
     lines.push('--------------------');
     lines.push('✔ 합계: ' + MT.fmtWon(MT.studentTotal(stu)));

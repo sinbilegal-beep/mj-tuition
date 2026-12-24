@@ -974,3 +974,45 @@ body.bulkopen .toast { bottom: 86px; }
   .sptoggle { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
   .card.sent .badge.st.sent { font-size: 12px; padding: 4px 9px; }
 }
+
+/* ───────── v22 · ❄️ 특강 청구 구분 (1월 · 2월 · 통합) · 통합 완납(다음 달 2월 이중 청구 방지) ───────── */
+/* 카드 특강 영역 안 3버튼 세그먼트 — 각 버튼에 '1월 8회 400,000원' 처럼 횟수·금액 표시 */
+.spkind {
+  grid-column: 1 / -1;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  margin-top: 2px; padding-top: 5px; border-top: 1px dashed #cfe3de;
+}
+.spkbtn {
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  min-height: 32px; padding: 3px 4px; border-radius: 9px;
+  border: 1px solid #c9d8ea; background: #f7faff; color: #2a4d8a;
+  font-size: 11px; font-weight: 700; line-height: 1.25; letter-spacing: -.2px;
+  cursor: pointer; touch-action: manipulation; font-family: inherit;
+  white-space: normal; word-break: keep-all;
+}
+.spkbtn:hover { background: #edf4ff; border-color: #9fc3ee; }
+.spkbtn.on { background: #2a5b8f; border-color: #2a5b8f; color: #fff; font-weight: 800; box-shadow: 0 1px 2px rgba(42, 91, 143, .25); }
+.spkbtn.on:hover { background: #234c79; border-color: #234c79; }
+
+/* 통합 완납 · 청구 제외 배지 */
+.badge.kindpaid { background: #e7f3ec; color: #1F5E4B; }
+.badge.bothpaid { background: #1F5E4B; color: #fff; font-weight: 800; box-shadow: 0 1px 2px rgba(31, 94, 75, .28); }
+.badge.bothdue { background: #eef4ff; color: #2a4d8a; border: 1px solid #b8cdea; }
+.btn.bothcancel { color: #1F5E4B; border-color: #b9d3c9; background: #fff; font-weight: 800; }
+.btn.bothcancel:hover { background: #e9f4ef; }
+
+/* 특강 일괄 입력 모달 — 청구 제외 행(통합 완납 등) 잠금 */
+.srow.excl { background: #f3f4f5; border-color: #d5d9dd; opacity: .82; }
+.srow.excl .snm { color: #5c6a70; }
+.srow .spcount.excl { background: #e7f3ec; color: #1F5E4B; border: 1px solid #b9d3c9; height: auto; padding: 1px 6px; white-space: normal; line-height: 1.35; text-align: left; }
+.srow.excl .sstep, .srow.excl .spfield, .srow.excl .spdirectbtn { opacity: .45; pointer-events: none; }
+/* 진도앱 특강 횟수 불러오기 — 통합 완납 행 */
+.prow.excl { background: #f3f4f5; border-color: #d5d9dd; border-style: solid; cursor: default; opacity: .86; }
+.prow.excl input.pchk { opacity: .5; }
+.pbadge.pexcl { background: #e7f3ec; color: #1F5E4B; border: 1px solid #b9d3c9; }
+.prow .parrow.pexcl { margin-left: 0; flex: 1 1 100%; font-size: 11px; font-weight: 700; color: #1F5E4B; white-space: normal; }
+
+@media (max-width: 640px) {
+  .spkbtn { font-size: 10px; min-height: 34px; padding: 2px 3px; border-radius: 8px; }
+  .spkind { gap: 3px; }
+}
