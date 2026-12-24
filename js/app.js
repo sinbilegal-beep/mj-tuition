@@ -26,7 +26,8 @@ var ST = {
   specialPays: {},     // v22 — 특강결제 기록 { 이름: { student, kind, paidKind, paidMonth, amount, paidAt } } (서버 특강결제 보조 탭)
   specialCounts: {},   // v22 — 진도앱 특강일정 1월·2월 횟수 { 이름: { janCount, febCount, totalCount, janAmount, febAmount, totalAmount } }
   countsSeq: 0,        // v22 — 횟수 불러오기 요청 세대
-  spkSeq: {}           // v22 — 학생별 특강 구분 저장 세대
+  spkSeq: {},          // v22 — 학생별 특강 구분 저장 세대
+  sseq: {}             // v23 — 학생별 특강 발송완료 저장 세대
 };
 var memoTimers = {};
 
@@ -214,7 +215,7 @@ function applyData(r) {
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
   if (prevMonth && prevMonth !== ST.month) ST.customText = {};   // v18 — 달을 바꾸면 직접 수정본도 새 달 기준으로 비웁니다
-  ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.pseq = {}; ST.editName = '';
+  ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.pseq = {}; ST.sseq = {}; ST.editName = '';
   ST.special.sel = {}; ST.special.busy = false; ST.special.teacher = ''; ST.special.school = ''; ST.special.view = ''; ST.special.direct = {};   // v16/v17 — 특강 일괄 입력 모달 상태 초기화
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
   cacheSet(r);
@@ -233,6 +234,86 @@ function applyData(r) {
 function studentByName(name) {
   for (var i = 0; i < ST.students.length; i++) if (ST.students[i].name === name) return ST.students[i];
   return null;
+}
+
+/* ───────────────────────── v23 · 정규 ↔ ❄️ 특강 발송완료 분리 ───────────────────────── */
+/** 지금 모드·달 기준 이 학생의 발송완료 정보 { sent, sentAt } — 정규=발송기록 · 특강=특강결제 specialSent[달] · 합산=둘 다 */
+function sentInfoOf(name) {
+  var s = studentByName(name);
+  if (!s) s = (ST.allStudents || []).filter(function (x) { return x && x.name === name; })[0] || { name: name, special: 0 };
+  return MT.sentInfoForMode(ST.billMode, ST.month, s, ST.logMap[name], ST.specialPays);
+}
+/** 지금 모드의 발송완료를 반영한 보기용 발송기록 맵 (필터·건수·요약 바가 모드별 보냄을 세도록) */
+function currentLogView() {
+  return MT.sentViewLogMap(ST.students, ST.logMap, ST.specialPays, ST.month, ST.billMode);
+}
+function localStamp() {
+  var d = new Date();
+  function p(n) { return (n < 10 ? '0' : '') + n; }
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function emptySpecialRec(name) {
+  return { student: name, kind: '', paidKind: '', paidMonth: '', amount: 0, paidAt: '', specialSent: {} };
+}
+/** 특강 발송완료 저장/해제 — 낙관적 UI 후 apiMarkSpecialSent · 실패 시 롤백. 정규 발송기록은 건드리지 않습니다. */
+function setSpecialSent(name, sent) {
+  var month = ST.month;
+  var prevRec = ST.specialPays[name] ? JSON.parse(JSON.stringify(ST.specialPays[name])) : null;
+  var has = !!(prevRec && prevRec.specialSent && prevRec.specialSent[month]);
+  if (sent && has) return;
+  if (!sent && !has) return;
+  if (sent) {
+    var rec = prevRec ? JSON.parse(JSON.stringify(prevRec)) : emptySpecialRec(name);
+    if (!rec.specialSent) rec.specialSent = {};
+    rec.specialSent[month] = localStamp();
+    ST.specialPays[name] = rec;
+  } else {
+    var rec2 = JSON.parse(JSON.stringify(prevRec));
+    if (rec2.specialSent) delete rec2.specialSent[month];
+    if (rec2.kind || rec2.paidKind || (rec2.specialSent && Object.keys(rec2.specialSent).length)) ST.specialPays[name] = rec2;
+    else delete ST.specialPays[name];
+  }
+  ST.sseq[name] = (ST.sseq[name] || 0) + 1;
+  var mySeq = ST.sseq[name];
+  bumpWrite();
+  paintCard(name); updateFilters(); updateSummary(); cacheNow();
+  call('apiMarkSpecialSent', [{ month: month, student: name, sent: !!sent }], function (r) {
+    if (ST.sseq[name] !== mySeq) return;
+    var mapped = r.record ? MT.specialPayMap([r.record])[name] : null;
+    if (mapped) ST.specialPays[name] = mapped; else delete ST.specialPays[name];
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); cacheNow();
+    toast(name + ' 학생 — ' + (sent ? '❄️ 특강 발송완료로 표시했습니다.' : '❄️ 특강 발송완료를 해제했습니다.'));
+  }, function (r) {
+    if (ST.sseq[name] !== mySeq) return;
+    if (prevRec) ST.specialPays[name] = prevRec; else delete ST.specialPays[name];
+    bumpWrite();
+    paintCard(name); updateFilters(); updateSummary(); cacheNow();
+    toast((r && r.message) || '특강 보냄 표시를 저장하지 못했습니다.', true);
+  });
+}
+/** 📱 문자 보내기·보냄 체크를 지금 모드에 맞게 기록 — regular: 정규 · special: 특강 · combined: 정규+특강 둘 다 */
+function markSentCurrent(name, idsOverride) {
+  if (sentInfoOf(name).sent) return;
+  if (ST.billMode === 'special') { setSpecialSent(name, true); return; }
+  if (ST.billMode === 'combined') {
+    var s = studentByName(name);
+    if (!s) return;
+    var regSent = MT.statusOf(ST.logMap[name]) === '보냄';
+    if (!regSent) markSent(name, idsOverride);
+    if (MT.specialOf(s) > 0 && !MT.specialSentAt(ST.specialPays, ST.month, name)) setSpecialSent(name, true);
+    return;
+  }
+  markSent(name, idsOverride);
+}
+/** 보냄/미발송 토글 — 지금 모드에 맞게 정규·특강 발송완료를 따로 저장 (합산은 둘 다) */
+function toggleSentCurrent(name) {
+  var sent = sentInfoOf(name).sent;
+  if (ST.billMode === 'regular') { saveLog(name, { status: sent ? '미발송' : '보냄' }); return; }
+  if (ST.billMode === 'special') { setSpecialSent(name, !sent); return; }
+  if (!sent) { markSentCurrent(name); return; }
+  if (MT.statusOf(ST.logMap[name]) === '보냄') saveLog(name, { status: '미발송' });
+  if (MT.specialSentAt(ST.specialPays, ST.month, name)) setSpecialSent(name, false);
 }
 /** v9 — 상단 반·학부 필터를 적용한 학생 목록 (상태 필터·검색 전 단계) */
 function rosterStudents() { return MT.filterRoster(ST.students, ST.teacher, ST.school); }
@@ -513,7 +594,7 @@ function syncCardPreview(name) {
   var smsOld = card.querySelector('[data-act="sms"]');
   if (smsOld) {
     var wrap = document.createElement('span');
-    wrap.innerHTML = smsControlHtml(name, phoneOf(name), msg, MT.statusOf(ST.logMap[name]) === '보냄');
+    wrap.innerHTML = smsControlHtml(name, phoneOf(name), msg, sentInfoOf(name).sent);
     smsOld.parentNode.replaceChild(wrap.firstChild, smsOld);
   }
   fitPvInput(card.querySelector('[data-pvtext]'));
@@ -581,9 +662,14 @@ function smsControlHtml(name, phone, msg, sent) {
   }
   return '<button class="btn send off" type="button" data-act="sms" data-name="' + MT.esc(name) + '" title="연락처를 먼저 입력해 주세요">📱 문자 보내기</button>';
 }
-/** v21 — 보냄/미발송 토글 버튼: 보낸 학생은 선명한 '✅ 보냄 체크 해제' (딤 처리에서 빠짐 · 실수 해제 쉬움) */
+/** v21 — 보냄/미발송 토글 버튼: 보낸 학생은 선명한 '✅ 보냄 체크 해제' (딤 처리에서 빠짐 · 실수 해제 쉬움)
+ *  v23 — 모드별 이름: 정규는 기존 그대로 · 특강 '⬜ 특강 보냄 체크' · 합산 '⬜ 합산 보냄 체크' */
 function sentToggleBtnHtml(name, sent) {
-  return '<button class="btn ghost' + (sent ? ' sentundo' : '') + '" type="button" data-act="toggle" data-name="' + MT.esc(name) + '" title="' + (sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시') + '">' + (sent ? '✅ 보냄 체크 해제' : '⬜ 보냄 체크') + '</button>';
+  var lb = MT.sentToggleLabels(ST.billMode, sent);
+  var title = sent ? '눌러서 미발송으로 되돌리기' : '눌러서 보냄으로 표시';
+  if (ST.billMode === 'special') title = sent ? '눌러서 특강 미발송으로 되돌리기' : '눌러서 특강 보냄으로 표시';
+  else if (ST.billMode === 'combined') title = sent ? '눌러서 정규·특강 모두 미발송으로 되돌리기' : '눌러서 정규·특강 모두 보냄으로 표시';
+  return '<button class="btn ghost' + (sent ? ' sentundo' : '') + '" type="button" data-act="toggle" data-name="' + MT.esc(name) + '" title="' + title + '">' + lb[sent ? 'on' : 'off'] + '</button>';
 }
 /** v21 — 정규 모드 카드 금액 박스 안의 ❄️ 특강 포함 토글 버튼 (특강 별도/포함됨) */
 function specialToggleHtml(s, sp, inc) {
@@ -629,13 +715,13 @@ function feesHtml(s) {
 }
 
 function badgesHtml(s, name) {
-  var log = ST.logMap[name];
-  var sent = MT.statusOf(log) === '보냄';
+  var si = sentInfoOf(name);   // v23 — 모드별 발송완료 (정규=발송기록 · 특강=특강발송 · 합산=둘 다)
+  var sent = si.sent;
   var paid = MT.isPaid(s);
   var mode = ST.billMode;
   var stBadge = sent
-    ? '<span class="badge st sent" data-badge="st">✅ 발송완료' + (log && log.sentAt ? ' <i>' + MT.esc(shortTime(log.sentAt)) + '</i>' : '') + '</span>'
-    : '<span class="badge st unsent" data-badge="st">미발송</span>';   // v21 — 보낸 학생은 눈에 띄는 ✅ 발송완료 배지
+    ? '<span class="badge st sent" data-badge="st" data-sentmode="' + MT.esc(mode) + '">' + MT.esc(MT.sentBadgeText(mode, true)) + (si.sentAt ? ' <i>' + MT.esc(shortTime(si.sentAt)) + '</i>' : '') + '</span>'
+    : '<span class="badge st unsent" data-badge="st">미발송</span>';   // v21 — 보낸 학생은 눈에 띄는 ✅ 발송완료 배지 · v23 — 모드 이름을 붙여 분명하게
   if (mode === 'special') {
     var sp = MT.specialOf(s);
     var hs = '<span class="badge pay" data-badge="pay">합계 ' + MT.fmtWon(sp) + '</span>';
@@ -717,7 +803,7 @@ function amountEditHtml(s) {
 function cardHtml(s) {
   var name = s.name;
   var log = ST.logMap[name];
-  var sent = MT.statusOf(log) === '보냄';
+  var sent = sentInfoOf(name).sent;
   var phone = phoneOf(name);
   var ids = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
   var memo = log ? (log.memo || '') : '';
@@ -764,7 +850,8 @@ function cardHtml(s) {
 }
 
 function renderList() {
-  var shown = MT.filterStudents(baseStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
+  var vlm = currentLogView();   // v23 — 모드별 발송완료 기준
+  var shown = MT.filterStudents(baseStudents(), vlm, ST.filter, ST.q, ST.contacts);
   var groups = MT.groupStudents(shown, { sort: ST.sort, dir: ST.dir });
   var html = '', total = 0;
   groups.forEach(function (g) {
@@ -857,7 +944,7 @@ function paintCard(name) {
   var s = studentByName(name);
   if (!card || !s) return;
   var log = ST.logMap[name];
-  var sent = MT.statusOf(log) === '보냄';
+  var sent = sentInfoOf(name).sent;
   var ids = MT.resolveNoticeIds(name, ST.logMap, ST.templates);
   var memo = log ? (log.memo || '') : '';
   var phone = phoneOf(name);
@@ -1120,8 +1207,9 @@ function updateStatsBar() {
   if (!box) return;
   if (!ST.month) { box.innerHTML = ''; box.classList.add('hidden'); return; }
   var mode = ST.billMode;
-  var shown = MT.filterStudents(baseStudents(), ST.logMap, ST.filter, ST.q, ST.contacts);
-  var s = MT.stats(shown, ST.logMap, mode, includeForCtx);
+  var vlm = currentLogView();   // v23 — 모드별 발송완료 기준
+  var shown = MT.filterStudents(baseStudents(), vlm, ST.filter, ST.q, ST.contacts);
+  var s = MT.stats(shown, vlm, mode, includeForCtx);
   var sep = '<span class="sbsep"> · </span>';
   var scope = MT.rosterScopeLabel(ST.teacher, ST.school);
   var filterName = (ST.filter === '전체') ? '전체' : MT.filterChipLabel(ST.filter);
@@ -1218,7 +1306,7 @@ function togglePaid(name) {
 
 function updateFilters() {
   updateRosterFilters();
-  var c = MT.counts(baseStudents(), ST.logMap, ST.contacts);
+  var c = MT.counts(baseStudents(), currentLogView(), ST.contacts);   // v23 — 모드별 발송완료 기준
   var countOf = { '전체': c.total, '미발송': c.unsent, '보냄': c.sent, '미납 있음': c.unpaid, '연락처 없음': c.noContact };
   el('filters').innerHTML = MT.STATUS_FILTERS.map(function (f) {
     var on = ST.filter === f;
@@ -1263,7 +1351,7 @@ function selNames() {
 }
 /** ‘전체 선택’ 범위 — 지금 목록에 보이는(반·학부·상태·검색 적용) 학생 이름 */
 function bulkListNames() {
-  return MT.filterStudents(baseStudents(), ST.logMap, ST.filter, ST.q, ST.contacts).map(function (s) { return s.name; });
+  return MT.filterStudents(baseStudents(), currentLogView(), ST.filter, ST.q, ST.contacts).map(function (s) { return s.name; });
 }
 /** 1명 이상 체크되면 화면 하단 플로팅 바(#bulkBar)를 띄우고, 선택 인원·전체 선택·공지 칩 상태를 맞춥니다 */
 function updateBulkBar() {
@@ -1542,7 +1630,7 @@ function smsClipboardBackup(text) {
 }
 function sibStatusHtml(names) {
   return names.map(function (n) {
-    var sent = MT.statusOf(ST.logMap[n]) === '보냄';
+    var sent = sentInfoOf(n).sent;
     return '<span class="sibstatitem' + (sent ? ' sent' : '') + '">' + MT.esc(n) + ' <b>' + (sent ? '보냄 ✅' : '미발송') + '</b></span>';
   }).join('');
 }
@@ -1576,8 +1664,8 @@ function openSibModal(name) {
   el('sibGroupLen').textContent = MT.byteLen(groupMsg) + '자 · ' + MT.smsKind(groupMsg);
   el('sibGroupGo').setAttribute('href', MT.smsHref(phone, groupMsg, MT.isIOS(navigator.userAgent)));
   syncSibEditedUi();
-  var unsent = names.filter(function (n) { return MT.statusOf(ST.logMap[n]) !== '보냄'; });
-  var sentNames = names.filter(function (n) { return MT.statusOf(ST.logMap[n]) === '보냄'; });
+  var unsent = names.filter(function (n) { return !sentInfoOf(n).sent; });
+  var sentNames = names.filter(function (n) { return sentInfoOf(n).sent; });
   if (unsent.length === names.length) {
     el('sibGroupHint').textContent = '형제·자매 ' + names.length + '명에게 한 통으로 보냅니다. 보내면 ' + names.length + '명 모두 보냄으로 표시됩니다.';
   } else if (!unsent.length) {
@@ -1593,7 +1681,7 @@ function sibSendSingle() {
   var stu = name ? studentByName(name) : null;
   if (!stu) return;
   smsClipboardBackup(sibSingleMsgOf(name));
-  if (MT.statusOf(ST.logMap[name]) !== '보냄') markSent(name);
+  if (!sentInfoOf(name).sent) markSentCurrent(name);
   hideModal('sibModal');
 }
 /** 선택 모달 — 👨‍👩‍👧 함께 묶어 보내기: 합본 문구로 이동하고 미발송 형제만 공지 합집합 id 로 보냄 표시 */
@@ -1604,7 +1692,7 @@ function sibSendGroup() {
   var ids = MT.groupNoticeIds(names, ST.logMap, ST.templates);
   smsClipboardBackup(msg);
   names.forEach(function (n) {
-    if (MT.statusOf(ST.logMap[n]) !== '보냄') markSent(n, ids);
+    if (!sentInfoOf(n).sent) markSentCurrent(n, ids);
   });
   hideModal('sibModal');
 }
@@ -2863,11 +2951,7 @@ function bindEvents() {
       if (s) copyText(cardMsgFor(name), '문자 문구를 복사했습니다. 문자·카톡에 붙여넣어 보내세요.');
       return;
     }
-    if (act === 'toggle') {
-      var sent = MT.statusOf(ST.logMap[name]) === '보냄';
-      saveLog(name, { status: sent ? '미발송' : '보냄' });
-      return;
-    }
+    if (act === 'toggle') { toggleSentCurrent(name); return; }   // v23 — 모드별 발송완료 토글
     if (act === 'paid') { togglePaid(name); return; }   // v15 — 💰 입금완료 토글
     if (act === 'inctoggle') { toggleIncludeSpecial(name); return; }   // v21 — 학생별 ❄️ 특강 포함 토글 (정규 모드)
     if (act === 'spkind') { toggleSpecialKind(name, t.getAttribute('data-kind')); return; }   // v22 — 3버튼 세그먼트 (1월 · 2월 · 통합)
@@ -2886,7 +2970,8 @@ function bindEvents() {
       var sSms = studentByName(name);
       if (sSms) smsClipboardBackup(cardMsgFor(name));
       // v10 — 문자 보내기를 누르면 자동으로 '보냄' 체크 (아직 미발송인 경우만 · 이미 보냈으면 다시 저장하지 않음)
-      if (MT.statusOf(ST.logMap[name]) !== '보냄') markSent(name);
+      // v23 — 지금 모드에 맞게 기록 (정규=발송기록 · 특강=특강발송 · 합산=둘 다)
+      if (!sentInfoOf(name).sent) markSentCurrent(name);
       return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
     }
     if (act === 'savephone') { savePhone(name); return; }

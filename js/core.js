@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v22';
+  MT.APPVER = 'v23';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -1139,21 +1139,46 @@
     if (m === '1월') return k === '2월' ? '' : k;
     return k;
   };
-  /** 서버 apiLoad specialPays 배열 → { 학생: record } (구분·완납구분이 모두 빈 기록은 건너뜀) */
+  /* v23 — ❄️ 특강 발송완료(월별) — 특강결제 record.specialSent({ 월: 발송일시 }) */
+  /** 특강발송 값 정리 — 객체(또는 JSON 문자열) { '12월': 'YYYY-MM-DD HH:MM' } → 유효한 월·시각만 */
+  MT.parseSpecialSentMap = function (raw) {
+    var o = raw;
+    if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch (e) { o = null; } }
+    var out = {};
+    if (!o || typeof o !== 'object') return out;
+    for (var k in o) {
+      if (!Object.prototype.hasOwnProperty.call(o, k)) continue;
+      var m = String(k == null ? '' : k).trim();
+      var v = String(o[k] == null ? '' : o[k]).trim();
+      if (m && v) out[m] = v;
+    }
+    return out;
+  };
+  /** 그 달의 특강 발송완료 시각 (없으면 '') — paysMap 은 MT.specialPayMap 결과 */
+  MT.specialSentAt = function (paysMap, month, name) {
+    var rec = paysMap ? paysMap[name] : null;
+    var m = String(month == null ? '' : month).trim();
+    if (!rec || !rec.specialSent) return '';
+    return String(rec.specialSent[m] || '').trim();
+  };
+  /** 서버 apiLoad specialPays 배열 → { 학생: record } (구분·완납구분·특강발송이 모두 빈 기록은 건너뜀) */
   MT.specialPayMap = function (records) {
     var m = {};
     (records || []).forEach(function (r) {
       if (!r || !r.student) return;
       var nm = String(r.student).trim();
       var kind = MT.parseSpecialKind(r.kind), paidKind = MT.parseSpecialKind(r.paidKind);
-      if (!nm || (!kind && !paidKind)) return;
+      var specialSent = MT.parseSpecialSentMap(r.specialSent);
+      if (!nm || (!kind && !paidKind && !Object.keys(specialSent).length)) return;
       if (m[nm]) return;   // 같은 학생이 여러 번 오면 첫 행 기준 (서버도 학생별 한 행)
-      m[nm] = {
+      var rec = {
         student: nm, kind: kind, paidKind: paidKind,
         paidMonth: String(r.paidMonth == null ? '' : r.paidMonth).trim(),
         amount: MT.amountInt(r.amount),
         paidAt: String(r.paidAt == null ? '' : r.paidAt).trim()
       };
+      if (Object.keys(specialSent).length) rec.specialSent = specialSent;   // v23 — 특강 발송완료(월별) 있을 때만
+      m[nm] = rec;
     });
     return m;
   };
@@ -1178,6 +1203,67 @@
   };
   /** 특강 구분 배지 라벨 — '특강 (1월 · 8회)' · '특강 (1·2월 통합 · 16회)' (없으면 specialLabel 그대로) */
   MT.specialLabelWithKind = function (amount, kind) { return MT.specialLabel(amount, kind); };
+
+  /* ───── v23 · 정규 ↔ ❄️ 특강 발송완료 분리 ───── */
+  /** 발송완료 배지 이름 — regular '발송완료' · special '특강 발송완료' · combined '합산 발송완료' */
+  MT.sentBadgeLabel = function (mode) {
+    var md = MT.parseBillMode(mode);
+    if (md === 'special') return '특강 발송완료';
+    if (md === 'combined') return '합산 발송완료';
+    return '발송완료';
+  };
+  /** 상태 배지 글자 — 보냄 '✅ 발송완료' / '✅ 특강 발송완료' / '✅ 합산 발송완료' · 미발송 '미발송' */
+  MT.sentBadgeText = function (mode, sent) { return sent ? ('✅ ' + MT.sentBadgeLabel(mode)) : '미발송'; };
+  /** 보냄 체크 토글 버튼 글자 — regular 는 기존 그대로 · special/combined 는 모드 이름을 붙여 혼동 방지 */
+  MT.sentToggleLabels = function (mode, sent) {
+    var md = MT.parseBillMode(mode);
+    if (md === 'regular') return { on: '✅ 보냄 체크 해제', off: '⬜ 보냄 체크' };
+    var nm = (md === 'special') ? '특강' : '합산';
+    return { on: '✅ ' + nm + ' 보냄 해제', off: '⬜ ' + nm + ' 보냄 체크' };
+  };
+  /** v23 — 모드별 발송완료 판정 (정규 보냄 = 발송기록 log · 특강 보냄 = 특강결제 record.specialSent[월])
+   *   · regular : 정규 보냄(log.status === '보냄')만
+   *   · special : 그 달 특강 발송완료(paysMap[이름].specialSent[월])만 — 정규 보냄과 무관
+   *   · combined: 정규 보냄 && (특강 청구가 있으면 특강 보냄까지) — 합산 문자를 보내면 둘 다 보냄으로 기록
+   *  → { sent: boolean, sentAt: 'YYYY-MM-DD HH:MM' | '' } */
+  MT.sentInfoForMode = function (mode, month, student, log, paysMap) {
+    var md = MT.parseBillMode(mode);
+    var name = student && student.name ? student.name : '';
+    var regSent = MT.statusOf(log) === '보냄';
+    var regAt = (regSent && log && log.sentAt) ? String(log.sentAt).trim() : '';
+    var spAt = MT.specialSentAt(paysMap, month, name);
+    var spSent = !!spAt;
+    if (md === 'special') return { sent: spSent, sentAt: spAt };
+    if (md === 'combined') {
+      var hasSp = MT.specialOf(student) > 0;
+      var ok = hasSp ? (regSent && spSent) : regSent;
+      var at = '';
+      if (ok) {
+        if (regSent && spSent) at = (regAt >= spAt) ? regAt : spAt;
+        else if (regSent) at = regAt;
+        else at = spAt;
+      }
+      return { sent: ok, sentAt: at };
+    }
+    return { sent: regSent, sentAt: regAt };
+  };
+  /** v23 — 모드별 발송완료를 반영한 보기용 발송기록 맵 (기존 filterStudents · counts · stats 에 그대로 전달) */
+  MT.sentViewLogMap = function (students, logMap, paysMap, month, mode) {
+    var out = {};
+    (students || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      var lg = logMap ? logMap[s.name] : null;
+      var info = MT.sentInfoForMode(mode, month, s, lg, paysMap);
+      out[s.name] = {
+        month: (lg && lg.month) || month, student: s.name,
+        noticeIds: (lg && lg.noticeIds) ? lg.noticeIds : [],
+        memo: (lg && lg.memo) || '',
+        status: info.sent ? '보냄' : '미발송',
+        sentAt: info.sentAt || ''
+      };
+    });
+    return out;
+  };
 
   /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */
   /** 빠른 메모 칩 목록 localStorage 키 · 기본 프리셋 4개 · 구분자 · 최대 길이 */
