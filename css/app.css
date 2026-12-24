@@ -976,22 +976,33 @@ body.bulkopen .toast { bottom: 86px; }
 }
 
 /* ───────── v22 · ❄️ 특강 청구 구분 (1월 · 2월 · 통합) · 통합 완납(다음 달 2월 이중 청구 방지) ───────── */
-/* 카드 특강 영역 안 3버튼 세그먼트 — 각 버튼에 '1월 8회 400,000원' 처럼 횟수·금액 표시 */
+/* v24 — 카드 특강 영역 안 3버튼 세그먼트: 3등분 동일 너비 · 동일 높이 · 항상 두 줄 고정
+ *   윗줄 '1월 8회' (굵고 진하게) · 아랫줄 '400,000원' (금액만 · 줄바꿈 금지 · tabular-nums · 가운데) */
 .spkind {
   grid-column: 1 / -1;
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
-  margin-top: 2px; padding-top: 5px; border-top: 1px dashed #cfe3de;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; align-items: stretch;
+  gap: 4px; margin-top: 2px; padding-top: 5px; border-top: 1px dashed #cfe3de;
 }
 .spkbtn {
-  display: flex; align-items: center; justify-content: center; text-align: center;
-  min-height: 32px; padding: 3px 4px; border-radius: 9px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  align-self: stretch; width: 100%; min-width: 0; min-height: 42px; padding: 4px 3px; border-radius: 9px;
   border: 1px solid #c9d8ea; background: #f7faff; color: #2a4d8a;
-  font-size: 11px; font-weight: 700; line-height: 1.25; letter-spacing: -.2px;
+  font-size: 11px; font-weight: 700; line-height: 1.2; letter-spacing: -.2px; text-align: center;
   cursor: pointer; touch-action: manipulation; font-family: inherit;
-  white-space: normal; word-break: keep-all;
+  white-space: nowrap;
+}
+.spkbtn .spk-l1 {
+  display: block; max-width: 100%; white-space: nowrap; text-align: center;
+  font-size: 11px; font-weight: 800; line-height: 1.2; letter-spacing: -.2px; color: #1d3f75;
+}
+.spkbtn .spk-l2 {
+  display: block; max-width: 100%; white-space: nowrap; text-align: center;
+  font-size: 10.5px; font-weight: 700; line-height: 1.2; letter-spacing: -.3px; color: #2a4d8a;
+  font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1;
 }
 .spkbtn:hover { background: #edf4ff; border-color: #9fc3ee; }
 .spkbtn.on { background: #2a5b8f; border-color: #2a5b8f; color: #fff; font-weight: 800; box-shadow: 0 1px 2px rgba(42, 91, 143, .25); }
+.spkbtn.on .spk-l1, .spkbtn.on .spk-l2 { color: #fff; }
 .spkbtn.on:hover { background: #234c79; border-color: #234c79; }
 
 /* 통합 완납 · 청구 제외 배지 */
@@ -1013,6 +1024,12 @@ body.bulkopen .toast { bottom: 86px; }
 .prow .parrow.pexcl { margin-left: 0; flex: 1 1 100%; font-size: 11px; font-weight: 700; color: #1F5E4B; white-space: normal; }
 
 @media (max-width: 640px) {
-  .spkbtn { font-size: 10px; min-height: 34px; padding: 2px 3px; border-radius: 8px; }
   .spkind { gap: 3px; }
+  .spkbtn { min-height: 42px; padding: 3px 2px; border-radius: 8px; }
+  .spkbtn .spk-l1 { font-size: 10.5px; letter-spacing: -.25px; }
+  .spkbtn .spk-l2 { font-size: 10px; letter-spacing: -.35px; }
+}
+@media (max-width: 360px) {
+  .spkbtn .spk-l1 { font-size: 10px; }
+  .spkbtn .spk-l2 { font-size: 9.5px; }
 }

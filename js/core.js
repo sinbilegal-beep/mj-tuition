@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v23';
+  MT.APPVER = 'v24';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -1200,6 +1200,18 @@
     cnt = Math.max(0, Math.round(Number(cnt) || 0));
     amt = Math.max(0, Math.round(Number(amt) || 0));
     return k + ' ' + cnt + '회 ' + MT.fmtWon(amt);
+  };
+  /** v24 — 3버튼 세그먼트 두 줄 글자: 윗줄 '1월 8회' · 아랫줄 '400,000원' (횟수를 모르면 아랫줄 없이 구분 이름만)
+   *   · 3버튼 모두 항상 같은 두 줄 모양 — 1~2자리 회차·100만 원대 금액도 줄바꿈 없이 한 줄씩 */
+  MT.specialKindBtnLines = function (kind, counts) {
+    var k = MT.parseSpecialKind(kind);
+    if (!k) return { top: '', amount: '' };
+    if (!counts) return { top: k, amount: '' };
+    var cnt = k === '통합' ? counts.totalCount : (k === '1월' ? counts.janCount : counts.febCount);
+    var amt = k === '통합' ? counts.totalAmount : (k === '1월' ? counts.janAmount : counts.febAmount);
+    cnt = Math.max(0, Math.round(Number(cnt) || 0));
+    amt = Math.max(0, Math.round(Number(amt) || 0));
+    return { top: k + ' ' + cnt + '회', amount: MT.fmtWon(amt) };
   };
   /** 특강 구분 배지 라벨 — '특강 (1월 · 8회)' · '특강 (1·2월 통합 · 16회)' (없으면 specialLabel 그대로) */
   MT.specialLabelWithKind = function (amount, kind) { return MT.specialLabel(amount, kind); };

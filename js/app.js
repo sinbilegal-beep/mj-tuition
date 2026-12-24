@@ -405,14 +405,16 @@ function hasSpecialKindCtl(s) {
   if (MT.specialOf(s) > 0 || MT.amountInt(s.specialRaw) > 0) return true;
   return !!kindCountsOf(s.name);
 }
-/** v22 — 3버튼 세그먼트: 1월 · 2월 · 통합 (각 버튼에 '1월 8회 400,000원' 처럼 횟수·금액 표시) */
+/** v22/v24 — 3버튼 세그먼트: 1월 · 2월 · 통합 — 항상 두 줄 고정(윗줄 '1월 8회' · 아랫줄 '400,000원' · 횟수 없으면 구분 이름만 가운데) */
 function specialKindHtml(s) {
   if (!hasSpecialKindCtl(s)) return '';
   var name = s.name, counts = kindCountsOf(name);
   var cur = MT.parseSpecialKind(s.specialKind);
   var btns = MT.SPECIAL_KINDS.map(function (k) {
     var on = cur === k;
-    return '<button type="button" class="spkbtn' + (on ? ' on' : '') + '" data-act="spkind" data-name="' + MT.esc(name) + '" data-kind="' + MT.esc(k) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + MT.esc(name + ' 학생 특강을 ' + MT.specialKindLabel(k) + '로 청구합니다') + '">' + MT.esc(MT.specialKindBtnText(k, counts)) + '</button>';
+    var ln = MT.specialKindBtnLines(k, counts);
+    var inner = '<span class="spk-l1">' + MT.esc(ln.top) + '</span>' + (ln.amount ? '<span class="spk-l2">' + MT.esc(ln.amount) + '</span>' : '');
+    return '<button type="button" class="spkbtn' + (on ? ' on' : '') + '" data-act="spkind" data-name="' + MT.esc(name) + '" data-kind="' + MT.esc(k) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + MT.esc(name + ' 학생 특강을 ' + MT.specialKindLabel(k) + '로 청구합니다') + '">' + inner + '</button>';
   }).join('');
   return '<div class="spkind" data-spkind="' + MT.esc(name) + '" role="group" aria-label="' + MT.esc(name) + ' 특강 청구 구분">' + btns + '</div>';
 }
