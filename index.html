@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=24">
+<link rel="stylesheet" href="css/app.css?v=25">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v24</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v25</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -32,7 +32,7 @@
       <div class="brand">
         <div class="logo">₩</div>
         <div class="title">엠앤제이 교육비 문자</div>
-        <span class="ver" id="hdrVer">v24</span>
+        <span class="ver" id="hdrVer">v25</span>
         <div class="hmeta"><span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
       </div>
       <div class="topbtns">
@@ -130,9 +130,19 @@
     <p class="mdesc">여기서 저장한 내용이 모든 학생의 문자 문구에 자동으로 들어갑니다.</p>
     <div class="form">
       <label>학원명<input id="stAcademy" type="text" maxlength="40" placeholder="엠앤제이수학학원"></label>
-      <label>입금계좌<input id="stAccount" type="text" maxlength="60" placeholder="예: 국민은행 123456-01-234567"></label>
-      <label>예금주<input id="stHolder" type="text" maxlength="30" placeholder="예: 엠앤제이"></label>
       <label>납부기한 문구<input id="stDue" type="text" maxlength="60" placeholder="예: 12월 5일까지"></label>
+      <div class="full paywrap">
+        <label class="paylabel" for="stPayGuide">💳 결제 방법 안내</label>
+        <div class="paychips" id="payChips" role="group" aria-label="빠른 결제 방법 칩">
+          <button type="button" class="chip paychip" data-paychip="학원 방문 카드결제" aria-pressed="false">학원 방문 카드결제</button>
+          <button type="button" class="chip paychip" data-paychip="결제선생 모바일 결제" aria-pressed="false">결제선생 모바일 결제</button>
+          <button type="button" class="chip paychip" data-paychip="서울페이 / 제로페이" aria-pressed="false">서울페이 / 제로페이</button>
+          <button type="button" class="chip paychip" data-paychip="계좌이체(별도 문의)" aria-pressed="false">계좌이체(별도 문의)</button>
+          <button type="button" class="chip paychip" data-paychip="결제 링크 직접 입력" aria-pressed="false">결제 링크 직접 입력</button>
+        </div>
+        <textarea id="stPayGuide" rows="4" maxlength="160" placeholder="예: 학원 방문 카드결제, 결제선생 모바일 결제, 결제 링크: https://… (비워 두면 문자에 넣지 않습니다)"></textarea>
+        <div class="payhint"><span>비워 두면 문자에 결제 방법 줄이 들어가지 않습니다.</span><span id="stPayCount">0 / 160자</span></div>
+      </div>
       <label class="full">마무리 인사말<textarea id="stGreeting" rows="2" maxlength="160" placeholder="항상 믿고 보내주셔서 감사합니다. 다음 달에도 아이의 성장을 위해 최선을 다하겠습니다."></textarea></label>
     </div>
     <div class="mfoot"><button id="setSave" class="btn primary" type="button">설정 저장</button></div>
@@ -295,7 +305,7 @@
   </div>
 </div>
 
-<script src="js/core.js?v=24"></script>
-<script src="js/app.js?v=24"></script>
+<script src="js/core.js?v=25"></script>
+<script src="js/app.js?v=25"></script>
 </body>
 </html>

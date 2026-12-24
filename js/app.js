@@ -1141,15 +1141,14 @@ function saveAmounts(name, next) {
 }
 
 /** v11 — 맨 아래 중복 요약 문구(‘12월 · 전체 39명…’)는 헤더·필터 칩으로 옮기고,
- *  여기서는 꼭 필요한 경고(입금계좌 없음 · 휴원·퇴원 숨김)만 있을 때 작게 보여 줍니다. */
+ *  여기서는 휴원·퇴원 숨김 안내만 있을 때 작게 보여 줍니다.
+ *  v25 — 입금계좌 없음 경고 배너를 완전히 뺐습니다(💳 결제 방법 안내는 비워 둬도 경고 없음). */
 function updateSummary() {
   renderModeBar();   // v20 — 모드 세그먼트·특강 인원 표시
   updateStatsBar();
-  var warn = !String(ST.settings['입금계좌'] || '').trim() ? '<span class="warn">⚠️ 입금계좌가 비어 있어 문구에 계좌가 빠집니다 — ⚙️ 설정에서 입력하세요</span>' : '';
   var hid = ST.hiddenCount > 0 ? '<span class="hiddenhint" id="hiddenHint">⏸️ 휴원·퇴원 ' + ST.hiddenCount + '명 숨김</span>' : '';
-  var html = [hid, warn].filter(function (x) { return !!x; }).join(' ');
-  el('summary').innerHTML = html;
-  el('summary').classList.toggle('hidden', !html);
+  el('summary').innerHTML = hid;
+  el('summary').classList.toggle('hidden', !hid);
 }
 
 /* ───────────────────────── v20 · 문자 발송 모드 세그먼트 (정규 / ❄️ 특강 / 합산) ───────────────────────── */
@@ -2601,21 +2600,84 @@ function tplAction(act, id, card) {
 }
 
 /* ───────────────────────── 설정 모달 ───────────────────────── */
+/* v25 · 💳 결제 방법 안내 — 설정 모달 칸 · 원탭 빠른 칩 */
+/** 설정 모달의 💳 결제 방법 안내 칸과 빠른 칩(눌림) · 글자 수 표시를 맞춥니다. */
+function syncPayChips() {
+  var ta = el('stPayGuide');
+  if (!ta) return;
+  var text = ta.value;
+  var lines = MT.payGuideLines(text);
+  var hasLink = MT.payGuideHasLink(text);
+  var btns = document.querySelectorAll('#payChips .paychip');
+  for (var i = 0; i < btns.length; i++) {
+    var label = btns[i].getAttribute('data-paychip');
+    var on = (label === MT.PAY_LINK_CHIP) ? hasLink : (lines.indexOf(label) >= 0);
+    btns[i].classList.toggle('on', on);
+    btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  var cnt = el('stPayCount');
+  if (cnt) {
+    cnt.textContent = text.length + ' / ' + MT.PAY_GUIDE_MAX + '자';
+    cnt.classList.toggle('near', text.length >= MT.PAY_GUIDE_MAX - 20);
+  }
+}
+/** 결제 링크 줄('결제 링크: …')의 URL 부분 시작·끝 위치 — 그 부분을 선택해 바로 붙여넣게 */
+function payLinkSelection(value) {
+  var lines = String(value || '').split('\n');
+  var pos = 0;
+  for (var i = 0; i < lines.length; i++) {
+    if (MT.isPayLinkLine(lines[i])) {
+      var m = lines[i].match(/^(\s*결제\s*링크\s*:?\s*)/);
+      var start = pos + (m ? m[1].length : 0);
+      return { start: start, end: pos + lines[i].length };
+    }
+    pos += lines[i].length + 1;
+  }
+  return null;
+}
+/** 💳 빠른 칩 클릭 — 고정 칩은 줄 추가/토글 · 결제 링크 칩은 '결제 링크: ' 줄 추가 후 URL 붙여넣기 자리로 포커스 */
+function clickPayChip(label) {
+  var ta = el('stPayGuide');
+  var cur = ta.value;
+  if (label === MT.PAY_LINK_CHIP) {
+    var added = MT.payGuideAddLink(cur);
+    if (added.text.length > MT.PAY_GUIDE_MAX) {
+      toast('결제 방법 안내는 ' + MT.PAY_GUIDE_MAX + '자까지 저장할 수 있습니다.', true);
+      return;
+    }
+    if (added.added) ta.value = added.text;
+    syncPayChips();
+    try {
+      ta.focus();
+      var sel = payLinkSelection(ta.value);
+      if (sel) ta.setSelectionRange(sel.start, sel.end);
+    } catch (e) {}
+    return;
+  }
+  var res = MT.togglePayGuideChip(cur, label);
+  if (res.text.length > MT.PAY_GUIDE_MAX) {
+    toast('결제 방법 안내는 ' + MT.PAY_GUIDE_MAX + '자까지 저장할 수 있습니다.', true);
+    return;
+  }
+  ta.value = res.text;
+  syncPayChips();
+}
 function openSetModal() {
   closeAdminMenu();
   el('stAcademy').value = ST.settings['학원명'] || MT.DEFAULT_ACADEMY;
-  el('stAccount').value = ST.settings['입금계좌'] || '';
-  el('stHolder').value = ST.settings['예금주'] || '';
   el('stDue').value = ST.settings['납부기한문구'] || '';
   el('stGreeting').value = (ST.settings['마무리인사말'] != null) ? ST.settings['마무리인사말'] : MT.DEFAULT_GREETING;
+  el('stPayGuide').value = MT.payGuideRaw(ST.settings);   // v25 — 저장된 결제 방법 안내 (기존 '입금계좌' 값)
   el('pinNew').value = ''; el('pinNew2').value = '';
+  syncPayChips();
   showModal('setModal');
 }
 function saveSettings() {
+  var guide = MT.normalizePayGuide(el('stPayGuide').value);
   var payload = {
     '학원명': el('stAcademy').value.trim() || MT.DEFAULT_ACADEMY,
-    '입금계좌': el('stAccount').value.trim(),
-    '예금주': el('stHolder').value.trim(),
+    '입금계좌': guide,   // v25 — 💳 결제 방법 안내는 설정 시트의 기존 '입금계좌' 행에 저장 (서버 v14 그대로 · 160자 제한)
+    '예금주': '',        // v25 — 예금주 칸 제거
     '납부기한문구': el('stDue').value.trim(),
     '마무리인사말': el('stGreeting').value.trim()
   };
@@ -3136,6 +3198,13 @@ function bindEvents() {
     tplAction(b.getAttribute('data-tplact'), b.getAttribute('data-id'), b.closest('.tplcard'));
   });
   el('setSave').addEventListener('click', saveSettings);
+  // v25 · 💳 결제 방법 안내 — 글자 수·칩 상태 갱신 · 원탭 빠른 칩
+  el('stPayGuide').addEventListener('input', syncPayChips);
+  el('payChips').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-paychip]') : null;
+    if (!b) return;
+    clickPayChip(b.getAttribute('data-paychip'));
+  });
   el('pinSave').addEventListener('click', savePin);
 
   // v8 — PWA 자동 업데이트: 등록 직후·앱을 다시 열 때(visibilitychange)마다 새 버전 확인 → 새 SW 가 제어하면 1회 새로고침

@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v24';
+  MT.APPVER = 'v25';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -342,7 +342,7 @@
    *
    *     (선택 공지 내용)
    *
-   *     입금계좌: ...
+   *     ▶ 결제 방법: ...      ← v25 — 결제 방법 안내가 있을 때만 (비면 아무 줄도 없음)
    *     납부기한: ...
    *
    *     (마무리 인사말)
@@ -393,12 +393,11 @@
       if (memoLines.length && contents.length) lines.push('');
       if (contents.length) lines.push(contents.join('\n\n'));
     }
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
+    var payLine = MT.payGuideLine(st);   // v25 — 💳 결제 방법 안내가 있을 때만 '▶ 결제 방법: …' (비면 아무 줄도 붙이지 않음)
     var due = String(st['납부기한문구'] || '').trim();
-    if (bank || due) {
+    if (payLine || due) {
       lines.push('');
-      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (payLine) lines.push(payLine);
       if (due) lines.push('납부기한: ' + due);
     }
     var greetRaw = st['마무리인사말'];
@@ -463,14 +462,80 @@
     var cleaned = raw.replace(/\(\s*M\s*&\s*J\s*\)/ig, '').replace(/\s+/g, ' ').trim();
     return cleaned || MT.DEFAULT_ACADEMY;
   };
-  /** 리마인드 문자 고정 문구 (v15) — 정중하고 단호한 합니다체 · 이모지·느낌표 없음 */
-  MT.REMINDER_GUIDE = '교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 아래 계좌로 입금 부탁드립니다.';
-  MT.REMINDER_GUIDE_NOBANK = '교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 입금 부탁드립니다.';
+  /* ───── v25 · 💳 결제 방법 안내 (설정 시트 '발송설정'의 기존 '입금계좌' 칸을 저장 자리로 재사용 · 서버 v14 그대로) ───── */
+  /** 결제 방법 안내를 저장하는 설정 키 — v24까지 입금계좌가 쓰던 행을 그대로 씁니다(서버 변경 없음) */
+  MT.PAY_GUIDE_KEY = '입금계좌';
+  /** 결제 방법 안내 최대 글자 수 (서버 apiSaveSettings 의 160자 제한과 같음) */
+  MT.PAY_GUIDE_MAX = 160;
+  /** ⚙️ 설정 → 💳 결제 방법 안내 원탭 빠른 칩 (순서 고정) */
+  MT.PAY_GUIDE_CHIPS = ['학원 방문 카드결제', '결제선생 모바일 결제', '서울페이 / 제로페이', '계좌이체(별도 문의)'];
+  /** 빠른 칩 — 결제 링크 직접 입력 (누르면 '결제 링크: ' 줄을 넣고 사용자가 URL 을 붙여넣게 포커스) */
+  MT.PAY_LINK_CHIP = '결제 링크 직접 입력';
+  MT.PAY_LINK_PREFIX = '결제 링크: ';
+  /** 설정에서 결제 방법 안내 원문 (줄바꿈 \n 으로 통일 · 없으면 '') */
+  MT.payGuideRaw = function (settings) {
+    if (!settings) return '';
+    var v = settings[MT.PAY_GUIDE_KEY];
+    return (v == null) ? '' : String(v).replace(/\r\n?/g, '\n');
+  };
+  /** 결제 링크 줄인지 — '결제 링크' · '결제 링크:' · '결제 링크: https://…' */
+  MT.isPayLinkLine = function (line) { return /^\s*결제\s*링크\s*:?/.test(String(line == null ? '' : line)); };
+  /** 결제 방법 안내 줄 목록 — 줄마다 앞뒤 공백 제거 · 빈 줄 제거 · URL 이 비어 있는 '결제 링크:' 줄도 제외 */
+  MT.payGuideLines = function (settingsOrText) {
+    var raw = (settingsOrText && typeof settingsOrText === 'object') ? MT.payGuideRaw(settingsOrText) : String(settingsOrText == null ? '' : settingsOrText);
+    raw = raw.replace(/\r\n?/g, '\n');
+    var out = [];
+    raw.split('\n').forEach(function (l) {
+      var t = l.replace(/^\s+|\s+$/g, '');
+      if (!t) return;
+      if (/^결제\s*링크\s*:?$/.test(t)) return;   // URL 을 아직 넣지 않은 빈 링크 줄은 문자에 넣지 않음
+      out.push(t);
+    });
+    return out;
+  };
+  /** 결제 방법 안내를 한 줄 문구로 — 비어 있으면 '' · 여러 줄이면 ' · ' 로 이음 */
+  MT.payGuideText = function (settings) { return MT.payGuideLines(settings).join(' · '); };
+  /** 문자에 들어가는 줄 — '▶ 결제 방법: …' · 비어 있으면 '' (아무 줄도 붙이지 않음) */
+  MT.payGuideLine = function (settings) {
+    var t = MT.payGuideText(settings);
+    return t ? ('▶ 결제 방법: ' + t) : '';
+  };
+  /** 저장용 정리 — 빈 줄·빈 링크 줄 제거 · 줄 앞뒤 공백 제거 · 160자 제한 */
+  MT.normalizePayGuide = function (text) {
+    var out = MT.payGuideLines(text).join('\n');
+    return out.length > MT.PAY_GUIDE_MAX ? out.substring(0, MT.PAY_GUIDE_MAX) : out;
+  };
+  /** 빠른 칩 추가/토글 — 같은 줄이 있으면 빼고 없으면 맨 뒤에 한 줄 추가. 결과 { text, added } */
+  MT.togglePayGuideChip = function (text, chip) {
+    var c = String(chip == null ? '' : chip).replace(/^\s+|\s+$/g, '');
+    var lines = MT.payGuideLines(text);
+    var idx = lines.indexOf(c);
+    var added = false;
+    if (idx >= 0) lines.splice(idx, 1);
+    else if (c) { lines.push(c); added = true; }
+    return { text: lines.join('\n'), added: added };
+  };
+  /** 결제 링크 줄이 이미 있는지 (URL 이 비어 있는 '결제 링크:' 줄도 있음으로 셈) */
+  MT.payGuideHasLink = function (text) {
+    var raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    return raw.split('\n').some(function (l) { return MT.isPayLinkLine(l) && l.replace(/^\s+|\s+$/g, '') !== ''; });
+  };
+  /** 결제 링크 칩 — 링크 줄이 없으면 맨 뒤에 '결제 링크: ' 줄 추가(사용자가 URL 붙여넣기) · 있으면 그대로. { text, added } */
+  MT.payGuideAddLink = function (text) {
+    var raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    var trimmed = raw.replace(/^\s+|\s+$/g, '');
+    if (MT.payGuideHasLink(raw)) return { text: trimmed, added: false };
+    return { text: (trimmed ? trimmed + '\n' : '') + MT.PAY_LINK_PREFIX, added: true };
+  };
+  /** 리마인드 문자 고정 문구 (v15 · v25 결제 방법 안내 기준) — 정중하고 단호한 합니다체 · 이모지·느낌표 없음 */
+  MT.REMINDER_GUIDE = '교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 아래 결제 방법으로 납부 부탁드립니다.';
+  MT.REMINDER_GUIDE_NOGUIDE = '교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 납부 부탁드립니다.';
+  MT.REMINDER_GUIDE_NOBANK = MT.REMINDER_GUIDE_NOGUIDE;   // v25 이전 이름(호환용)
   MT.REMINDER_CLOSING = '이미 입금하신 경우 이 메시지는 양해 부탁드립니다. 감사합니다.';
 
   /**
    * 🔔 미납자 재안내(리마인드) 문자 문구 (v15).
-   *   o = { settings:{학원명,입금계좌,예금주}, month:'12월', student:{name,fee,unpaid,binder,total} }
+   *   o = { settings:{학원명,입금계좌(결제 방법 안내)}, month:'12월', student:{name,fee,unpaid,binder,total} }
    *   [{학원명}] {이름} 학생 {N월} 교육비 납부 안내드립니다.  (학원명은 academyName — 엠앤제이수학학원)
    *
    *   ▶ 교육비: 500,000원
@@ -479,9 +544,9 @@
    *   --------------------
    *   ✔ 합계: 500,000원
    *
-   *   교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 아래 계좌로 입금 부탁드립니다.
+   *   교육비 납부 기한이 경과하여 다시 안내드립니다. 확인 후 아래 결제 방법으로 납부 부탁드립니다.
    *
-   *   입금계좌: ... (예금주: ...)
+   *   ▶ 결제 방법: ...      ← v25 — 결제 방법 안내가 있을 때만
    *
    *   이미 입금하신 경우 이 메시지는 양해 부탁드립니다. 감사합니다.
    *   · 공지사항·학생별 메모·설정의 마무리 인사말은 넣지 않습니다.
@@ -492,8 +557,7 @@
     var st = o.settings || {};
     var stu = o.student || {};
     var month = String(o.month == null ? '' : o.month).trim();
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
+    var payLine = MT.payGuideLine(st);   // v25 — 💳 결제 방법 안내(비면 아무 줄도 붙이지 않음)
     var lines = [];
     lines.push('[' + MT.academyName(st) + '] ' + String(stu.name || '') + ' 학생 ' + (month || '이번 달') + ' 교육비 납부 안내드립니다.');
     lines.push('');
@@ -506,10 +570,10 @@
     lines.push('--------------------');
     lines.push('✔ 합계: ' + MT.fmtWon(MT.modeTotalFor(stu, mode, inc)));
     lines.push('');
-    lines.push(bank ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOBANK);
-    if (bank) {
+    lines.push(payLine ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOGUIDE);
+    if (payLine) {
       lines.push('');
-      lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      lines.push(payLine);
     }
     lines.push('');
     lines.push(MT.REMINDER_CLOSING);
@@ -524,8 +588,7 @@
     var stus = o.students || [];
     var names = stus.map(function (s) { return String(s && s.name || ''); }).filter(Boolean);
     var month = String(o.month == null ? '' : o.month).trim();
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
+    var payLine = MT.payGuideLine(st);   // v25 — 💳 결제 방법 안내(비면 아무 줄도 붙이지 않음)
     var lines = [];
     lines.push('[' + MT.academyName(st) + '] ' + names.join(', ') + ' 학생 ' + (month || '이번 달') + ' 교육비 납부 안내드립니다.');
     lines.push('');
@@ -546,10 +609,10 @@
     lines.push('---');
     lines.push('✔ 총 합계: ' + MT.fmtWon(total));
     lines.push('');
-    lines.push(bank ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOBANK);
-    if (bank) {
+    lines.push(payLine ? MT.REMINDER_GUIDE : MT.REMINDER_GUIDE_NOGUIDE);
+    if (payLine) {
       lines.push('');
-      lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      lines.push(payLine);
     }
     lines.push('');
     lines.push(MT.REMINDER_CLOSING);
@@ -889,12 +952,11 @@
       if (memo && contents.length) lines.push('');
       if (contents.length) lines.push(contents.join('\n\n'));
     }
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
+    var payLine = MT.payGuideLine(st);   // v25 — 💳 결제 방법 안내가 있을 때만 '▶ 결제 방법: …' (비면 아무 줄도 붙이지 않음)
     var due = String(st['납부기한문구'] || '').trim();
-    if (bank || due) {
+    if (payLine || due) {
       lines.push('');
-      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (payLine) lines.push(payLine);
       if (due) lines.push('납부기한: ' + due);
     }
     var greetRaw = st['마무리인사말'];
@@ -929,12 +991,11 @@
       if (memo && contents.length) lines.push('');
       if (contents.length) lines.push(contents.join('\n\n'));
     }
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
+    var payLine = MT.payGuideLine(st);   // v25 — 💳 결제 방법 안내가 있을 때만 '▶ 결제 방법: …' (비면 아무 줄도 붙이지 않음)
     var due = String(st['납부기한문구'] || '').trim();
-    if (bank || due) {
+    if (payLine || due) {
       lines.push('');
-      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (payLine) lines.push(payLine);
       if (due) lines.push('납부기한: ' + due);
     }
     var greetRaw = st['마무리인사말'];
@@ -985,12 +1046,11 @@
       if (memoLines.length && contents.length) lines.push('');
       if (contents.length) lines.push(contents.join('\n\n'));
     }
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
+    var payLine = MT.payGuideLine(st);   // v25 — 💳 결제 방법 안내가 있을 때만 '▶ 결제 방법: …' (비면 아무 줄도 붙이지 않음)
     var due = String(st['납부기한문구'] || '').trim();
-    if (bank || due) {
+    if (payLine || due) {
       lines.push('');
-      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (payLine) lines.push(payLine);
       if (due) lines.push('납부기한: ' + due);
     }
     var greetRaw = st['마무리인사말'];
@@ -1579,9 +1639,9 @@
 
   /**
    * 최종 문자 문구 조립 (v4 — 마무리 인사말 추가).
-   *   options = { settings:{학원명,입금계좌,예금주,납부기한문구,마무리인사말}, month:'12월',
+   *   options = { settings:{학원명,입금계좌(결제 방법 안내),납부기한문구,마무리인사말}, month:'12월',
    *               student:{name,fee,unpaid,binder,total}, templates:[선택한 공지 {name,content}], memo:'' }
-   *   순서: 인사 첫 줄 → 금액 영역(미납·바인더 0원도 3줄 모두) → 공지사항(맨 위에 학생별 메모 ※) → 입금계좌·납부기한 → 마무리 인사말(맨 마지막)
+   *   순서: 인사 첫 줄 → 금액 영역(미납·바인더 0원도 3줄 모두) → 공지사항(맨 위에 학생별 메모 ※) → ▶ 결제 방법·납부기한 → 마무리 인사말(맨 마지막)
    *   v18 — 학생별 메모는 학부모가 바로 볼 수 있게 공지사항 블록의 가장 위(공지 본문보다 위)에 둡니다.
    *          메모가 비어 있으면 공지사항 상단에 빈 줄·빈 제목이 남지 않습니다.
    *   마무리인사말 키가 없으면(설정 미응답) MT.DEFAULT_GREETING, 빈 문자열이면 인사말 없음.
@@ -1614,12 +1674,11 @@
       if (memo && contents.length) lines.push('');
       if (contents.length) lines.push(contents.join('\n\n'));
     }
-    var bank = String(st['입금계좌'] || '').trim();
-    var holder = String(st['예금주'] || '').trim();
+    var payLine = MT.payGuideLine(st);   // v25 — 💳 결제 방법 안내가 있을 때만 '▶ 결제 방법: …' (비면 아무 줄도 붙이지 않음)
     var due = String(st['납부기한문구'] || '').trim();
-    if (bank || due) {
+    if (payLine || due) {
       lines.push('');
-      if (bank) lines.push('입금계좌: ' + bank + (holder ? ' (예금주: ' + holder + ')' : ''));
+      if (payLine) lines.push(payLine);
       if (due) lines.push('납부기한: ' + due);
     }
     var greetRaw = st['마무리인사말'];
