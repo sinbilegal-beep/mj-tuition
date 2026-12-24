@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=18">
+<link rel="stylesheet" href="css/app.css?v=19">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v18</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v19</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -32,7 +32,7 @@
       <div class="brand">
         <div class="logo">₩</div>
         <div class="title">엠앤제이 교육비 문자</div>
-        <span class="ver" id="hdrVer">v18</span>
+        <span class="ver" id="hdrVer">v19</span>
         <div class="hmeta"><span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
       </div>
       <div class="topbtns">
@@ -207,7 +207,19 @@
 <div id="specialModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="specialTitle">
   <div class="sheet wide">
     <div class="mhead"><h2 id="specialTitle">❄️ 특강 일괄 입력</h2><button class="x" type="button" data-close="specialModal" aria-label="닫기">✕</button></div>
-    <p class="mdesc"><b id="specialMonth">-</b> 교육비 명단 <b id="specialCount">0</b>명입니다. 특강은 <b>1회 50,000원</b>이라 회차를 입력하면 금액(<b>회차 × 50,000원</b>)이 자동 계산됩니다. 5만 원 단위가 아닌 금액은 <b>✏️ 직접</b>으로 입력하고, 바꾼 학생만 <b>저장하기</b>로 시트 H열(<b>특강</b>)에 한 번에 저장됩니다.</p>
+    <p class="mdesc"><b id="specialMonth">-</b> 교육비 명단 <b id="specialCount">0</b>명입니다. 특강은 <b>1회 50,000원</b>이라 회차를 입력하면 금액(<b>회차 × 50,000원</b>)이 자동 계산됩니다. 5만 원 단위가 아닌 금액은 <b>✏️ 직접</b>으로 입력하고, 바꾼 학생만 <b>저장하기</b>로 시트 H열(<b>특강</b>)에 한 번에 저장됩니다. 아래 <b>❄️ 진도앱 특강 횟수 불러오기</b>로 수업진도앱 <b>특강일정</b> 탭의 횟수(결석 제외 · 보강 포함)를 그대로 가져올 수도 있습니다.</p>
+    <section id="progBox" class="progbox" aria-label="진도앱 특강 횟수 불러오기">
+      <div class="proghead">
+        <h3>❄️ 진도앱 특강 횟수 불러오기</h3>
+        <span class="proghint">수업진도앱 <b>특강일정</b> 탭에서 결석을 뺀 횟수(보강 포함)를 세어 <b>1회 50,000원</b>으로 계산합니다. 체크한 학생의 금액은 현재 보는 <b id="progMonth">-</b> 탭 H열(<b>특강</b>)에 반영됩니다.</span>
+      </div>
+      <div class="progctl">
+        <span class="rlab">기간</span>
+        <div id="progRange" class="chips progrange" role="group" aria-label="특강 횟수 기간"></div>
+        <button id="progLoad" class="btn primary sm" type="button">❄️ 진도앱 특강 횟수 불러오기</button>
+      </div>
+      <div id="progResult" class="progresult"></div>
+    </section>
     <div class="spbulk">
       <span class="rlab">전체 일괄</span>
       <span id="specialScope" class="spscope" title="지금 필터·검색으로 보이는 학생에게만 적용됩니다">보이는 0명</span>
@@ -274,7 +286,7 @@
   </div>
 </div>
 
-<script src="js/core.js?v=18"></script>
-<script src="js/app.js?v=18"></script>
+<script src="js/core.js?v=19"></script>
+<script src="js/app.js?v=19"></script>
 </body>
 </html>

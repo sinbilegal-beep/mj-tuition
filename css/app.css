@@ -830,3 +830,54 @@ body.bulkopen .toast { bottom: 86px; }
   .sibgpv.pvinput { height: 140px; max-height: 168px; }
   .sibpv .sibgpv.pvinput { height: 124px; max-height: 130px; }
 }
+
+/* ───────── v19 · ❄️ 진도앱 특강 횟수 불러오기 ───────── */
+.progbox { border: 1px solid #c9dcf5; border-radius: 12px; background: #f6f9ff; padding: 9px 10px; margin: 0 0 10px; }
+.proghead { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.proghead h3 { margin: 0; font-size: 13.5px; font-weight: 800; color: #1d4f86; letter-spacing: -.2px; white-space: nowrap; }
+.proghint { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.progctl { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.progrange { gap: 4px; flex-wrap: nowrap; }
+.progrchip { min-height: 28px; padding: 0 10px; font-size: 12px; }
+.progrchip:hover { background: #e9f1ff; }
+.progrchip.on { background: #2a5b8f; border-color: #2a5b8f; color: #fff; }
+#progLoad { margin-left: auto; }
+.progresult { margin-top: 7px; }
+.progempty { margin: 0; padding: 7px 8px; border-radius: 9px; background: #fff; border: 1px dashed #c9dcf5; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.proglist { display: flex; flex-direction: column; gap: 4px; max-height: 30vh; overflow-y: auto; padding-right: 2px; }
+.prow { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: #fff; cursor: pointer; }
+.prow.on { border-color: #9fc3ee; background: #eaf3ff; box-shadow: inset 3px 0 0 #2a5b8f; }
+.prow.same { opacity: .8; }
+.prow.nomatch { background: #f6f6f4; border-style: dashed; cursor: default; opacity: .88; }
+.prow input.pchk { width: 17px; height: 17px; margin: 0; accent-color: #2a5b8f; flex: 0 0 auto; }
+.prow .pmain { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 3px 6px; flex-wrap: wrap; }
+.prow .pname { font-size: 13.5px; font-weight: 800; letter-spacing: -.2px; }
+.prow .pcount { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.prow .pbreak { font-size: 11px; color: #5c6b69; white-space: nowrap; }
+.prow .parrow { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.prow .parrow .pold { font-weight: 600; }
+.prow .parrow .pnew { color: #1d4f86; font-weight: 800; }
+.prow .parrow .pnew.on { background: #dbeafe; padding: 1px 5px; border-radius: 999px; border: 1px solid #b8cdea; }
+.prow .parrow.pnomatch { margin-left: 0; font-size: 11px; font-weight: 500; color: #8a9694; white-space: normal; }
+.pbadge { display: inline-flex; align-items: center; height: 19px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 800; white-space: nowrap; }
+.pbadge.nomatch { background: #ececec; color: #6b6b6b; border: 1px solid #d5d5d5; }
+.pbadge.makeup { background: #e8f4ef; color: #1f6b55; border: 1px solid #c5e3d8; }
+.progfoot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.proginfo { font-size: 11.5px; font-weight: 700; color: #1d4f86; margin-right: auto; }
+@media (max-width: 640px) {
+  .progbox { padding: 8px 8px; }
+  .proghead h3 { font-size: 13px; }
+  .proghint { font-size: 10.5px; }
+  .progrchip { min-height: 26px; padding: 0 8px; font-size: 11px; }
+  #progLoad { margin-left: 0; flex: 1 1 auto; justify-content: center; font-size: 12px; padding: 0 8px; }
+  .prow { padding: 6px 7px; gap: 5px; align-items: flex-start; }
+  .prow input.pchk { margin-top: 2px; }
+  .prow .pmain { gap: 3px 5px; }
+  .prow .pname { font-size: 13px; }
+  .prow .pcount { font-size: 11px; }
+  .prow .pbreak { font-size: 10.5px; }
+  .prow .parrow { flex: 1 1 100%; margin-left: 0; font-size: 11px; }
+  .prow .parrow.pnomatch { flex: 1 1 100%; }
+  .proginfo { font-size: 11px; }
+  .proglist { max-height: 34vh; }
+}

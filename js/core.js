@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v18';
+  MT.APPVER = 'v19';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -666,6 +666,100 @@
       var lab = MT.SPECIAL_SECTIONS[g.key] || '';
       return { key: g.key, title: lab ? (lab + ' · ' + g.count + '명') : ('전체 · ' + g.count + '명'), count: g.count, students: g.students };
     });
+  };
+
+  /* ───── v19 · ❄️ 진도앱 특강일정 횟수 불러오기 ───── */
+  /** 진도앱 특강 횟수 기간 칩 3종 — 1월 · 2월 · 1·2월 전체 (2027 겨울방학 특강) */
+  MT.PROGRESS_RANGE_CHIPS = [
+    { key: '2027-01', label: '1월' },
+    { key: '2027-02', label: '2월' },
+    { key: '2027-01~2027-02', label: '1·2월 전체' }
+  ];
+  MT.PROGRESS_RANGE_DEFAULT_ALL = '2027-01~2027-02';
+  /** 현재 보고 있는 교육비 월 → 기본 기간: 1월이면 1월, 2월이면 2월, 그 외엔 1·2월 전체 */
+  MT.defaultProgressRange = function (monthName) {
+    var m = String(monthName == null ? '' : monthName).trim();
+    if (m === '1월') return '2027-01';
+    if (m === '2월') return '2027-02';
+    return MT.PROGRESS_RANGE_DEFAULT_ALL;
+  };
+  /** 기간 문자열 정리 — 'YYYY-MM' · 'YYYY-MM~YYYY-MM' 만 인정, 아니면 기본(1·2월 전체) */
+  MT.parseProgressRange = function (raw) {
+    var s = String(raw == null ? '' : raw).replace(/\s+/g, '');
+    if (/^\d{4}-(0[1-9]|1[0-2])(~\d{4}-(0[1-9]|1[0-2]))?$/.test(s)) return s;
+    return MT.PROGRESS_RANGE_DEFAULT_ALL;
+  };
+  /** 기간 라벨 — 2027-01→1월 · 2027-02→2월 · 2027-01~2027-02→1·2월 전체 */
+  MT.progressRangeLabel = function (range) {
+    var s = MT.parseProgressRange(range);
+    for (var i = 0; i < MT.PROGRESS_RANGE_CHIPS.length; i++) {
+      if (MT.PROGRESS_RANGE_CHIPS[i].key === s) return MT.PROGRESS_RANGE_CHIPS[i].label;
+    }
+    var p = s.split('~');
+    if (p.length === 2) return (Number(p[0].slice(5, 7)) + '·' + Number(p[1].slice(5, 7)) + '월 전체');
+    return Number(s.slice(5, 7)) + '월';
+  };
+  /** 서버 apiGetProgressSpecialCounts items → 미리보기 행 (명단 있는 학생 먼저 · 변경 있는 학생 먼저 · 이름순, 명단 없음은 뒤로)
+   *  행: { student, count, amount, absentCount, makeupCount, monthCounts, inMonthSheet, currentSpecial, changed, checked, text } */
+  MT.progressSpecialRows = function (items, students) {
+    var cur = {};
+    (students || []).forEach(function (s) { if (s && s.name) cur[s.name] = MT.specialOf(s); });
+    var rows = [];
+    (items || []).forEach(function (it) {
+      if (!it || !it.student) return;
+      var inSheet = !!it.inMonthSheet && Object.prototype.hasOwnProperty.call(cur, it.student);
+      var count = Math.max(0, Math.round(Number(it.count) || 0));
+      var amount = Math.max(0, Math.round(Number(it.amount != null ? it.amount : count * MT.SPECIAL_UNIT) || 0));
+      var existing = inSheet ? cur[it.student] : Math.max(0, Math.round(Number(it.currentSpecial) || 0));
+      var absent = Math.max(0, Math.round(Number(it.absentCount) || 0));
+      var makeup = Math.max(0, Math.round(Number(it.makeupCount) || 0));
+      rows.push({
+        student: it.student, count: count, amount: amount, absentCount: absent, makeupCount: makeup,
+        monthCounts: it.monthCounts || {}, inMonthSheet: inSheet, currentSpecial: existing,
+        changed: inSheet && existing !== amount, checked: inSheet && existing !== amount,
+        text: count + '회(결석 ' + absent + '회 제외)'
+      });
+    });
+    rows.sort(function (a, b) {
+      if (a.inMonthSheet !== b.inMonthSheet) return a.inMonthSheet ? -1 : 1;
+      if (a.changed !== b.changed) return a.changed ? -1 : 1;
+      return a.student < b.student ? -1 : (a.student > b.student ? 1 : 0);
+    });
+    return rows;
+  };
+  /** 미리보기 행 + 체크 상태({ student: true }) → apiBatchSpecial 에 넘길 [{ student, amount }] (명단 있는 학생 중 체크된 학생만) */
+  MT.progressSpecialUpdates = function (rows, sel) {
+    var out = [];
+    (rows || []).forEach(function (r) {
+      if (!r || !r.inMonthSheet) return;
+      if (!sel || !sel[r.student]) return;
+      out.push({ student: r.student, amount: r.amount });
+    });
+    return out;
+  };
+  /** 미리보기 요약 — { total, selectable, checked, sum, changed, unmatched } */
+  MT.progressSpecialSummary = function (rows, sel) {
+    var o = { total: 0, selectable: 0, checked: 0, sum: 0, changed: 0, unmatched: 0 };
+    (rows || []).forEach(function (r) {
+      if (!r) return;
+      o.total++;
+      if (!r.inMonthSheet) { o.unmatched++; return; }
+      o.selectable++;
+      if (r.changed) o.changed++;
+      if (sel && sel[r.student]) { o.checked++; o.sum += r.amount; }
+    });
+    return o;
+  };
+  /** 기간별 횟수 요약 글자 — '1월 3회 · 2월 1회' (0회인 달은 빼고 · 없으면 '') */
+  MT.progressMonthBreakdown = function (monthCounts) {
+    var mc = monthCounts || {};
+    var keys = Object.keys(mc).sort();
+    var parts = [];
+    keys.forEach(function (k) {
+      var n = Math.round(Number(mc[k]) || 0);
+      if (n > 0) parts.push(Number(k.slice(5, 7)) + '월 ' + n + '회');
+    });
+    return parts.join(' · ');
   };
 
   /* ───── v14 · 자주 쓰는 메모 빠른 칩 ───── */

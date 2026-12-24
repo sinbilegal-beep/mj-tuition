@@ -14,7 +14,7 @@ var ST = {
   teacher: '', school: '',           // v9 — 선생님 반 필터('' | '정현' | '민지애') · 학부 필터('' | 'high' | 'middle')
   roster: { tab: 'current', q: '' }, // v9 — 👥 명단 관리 모달 상태
   binder: { q: '', sel: {}, busy: false },   // v10 — 📒 바인더 관리 모달 상태 (검색어 · 학생별 목표 바인더 금액 · 저장 중)
-  special: { q: '', sel: {}, busy: false, teacher: '', school: '', view: '', direct: {} },  // v16 — ❄️ 특강 일괄 입력 모달 상태 (검색어 · 목표 특강 금액 · 저장 중 / v17 — 반·학부·보기 필터 · 직접 입력 펼침)
+  special: { q: '', sel: {}, busy: false, teacher: '', school: '', view: '', direct: {}, range: '', prog: null, progSel: {}, progLoading: false, progBusy: false, progSeq: 0 },  // v16 — ❄️ 특강 일괄 입력 모달 상태 (검색어 · 목표 특강 금액 · 저장 중 / v17 — 반·학부·보기 필터 · 직접 입력 펼침 / v19 — 진도앱 특강 횟수 불러오기 기간·결과·체크·요청 세대)
   sib: { name: '', names: [], unionIds: [] },   // v13 — 👨‍👩‍👧 형제·자매 선택 모달 상태 (누른 학생 · 묶인 이름 · 공지 합집합)
   memoChips: MT.parseMemoChips(null),  // v14 — 📝 메모 빠른 칩 목록 (localStorage mjt_memo_chips_v1 · 기본 프리셋 4개)
   remind: false, pseq: {},            // v15 — 🔔 리마인드 모드(미입금 학생만 · 재안내 문구) · 학생별 입금완료 저장 세대 번호
@@ -1624,10 +1624,20 @@ function openSpecialModal() {
   ST.special.view = '';
   ST.special.direct = {};
   ST.special.sel = MT.specialSelInit(ST.students);
+  // v19 — 진도앱 특강 횟수 불러오기 상태 초기화 (기본 기간: 보는 월이 1월→1월 · 2월→2월 · 그 외 1·2월 전체)
+  ST.special.range = MT.defaultProgressRange(ST.month);
+  ST.special.prog = null;
+  ST.special.progSel = {};
+  ST.special.progLoading = false;
+  ST.special.progBusy = false;
+  ST.special.progSeq = (ST.special.progSeq || 0) + 1;
   el('specialQ').value = '';
   el('specialMonth').textContent = ST.month;
   el('specialCount').textContent = String(ST.students.length);
+  el('progMonth').textContent = ST.month;
   renderSpecialBulk();
+  renderProgRange();
+  renderProgResult();
   showModal('specialModal');
   renderSpecialList();
 }
@@ -1856,6 +1866,142 @@ function saveSpecials() {
     showModal('specialModal');
     renderSpecialList();
     toast((r && r.message) || '특강 금액을 저장하지 못했습니다.', true);
+  });
+}
+
+/* ───────────────────────── v19 · ❄️ 진도앱 특강 횟수 불러오기 ───────────────────────── */
+/** 서버 apiGetProgressSpecialCounts 결과 items → 미리보기 행 (현재 ST.students 의 특강 금액을 기존값으로 사용) */
+function specialProgRows() {
+  if (!ST.special.prog) return [];
+  return MT.progressSpecialRows(ST.special.prog.items, ST.students);
+}
+/** 기간 칩 3종(1월 · 2월 · 1·2월 전체)과 불러오기 버튼 상태 */
+function renderProgRange() {
+  var cur = MT.parseProgressRange(ST.special.range);
+  el('progRange').innerHTML = MT.PROGRESS_RANGE_CHIPS.map(function (c) {
+    var on = cur === c.key;
+    return '<button type="button" class="chip progrchip' + (on ? ' on' : '') + '" data-progrange="' + MT.esc(c.key) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + MT.esc(c.label) + '</button>';
+  }).join('');
+  var b = el('progLoad');
+  b.disabled = ST.special.progLoading || ST.special.progBusy;
+  b.textContent = ST.special.progLoading ? '불러오는 중…' : '❄️ 진도앱 특강 횟수 불러오기';
+}
+/** 미리보기 행 하나: [✓] 학생명 · N회(결석 M회 제외) · 기존 0원 → 새 250,000원 (명단 없음은 배지 + 비활성) */
+function progRowHtml(r) {
+  var on = !!ST.special.progSel[r.student] && r.inMonthSheet;
+  var cls = 'prow' + (on ? ' on' : '') + (r.inMonthSheet ? '' : ' nomatch') + (r.inMonthSheet && !r.changed ? ' same' : '');
+  var badge = r.inMonthSheet ? '' : '<span class="pbadge nomatch" data-pnomatch>명단 없음</span>';
+  var mk = r.makeupCount > 0 ? '<span class="pbadge makeup">보강 ' + r.makeupCount + '회 포함</span>' : '';
+  var multi = MT.parseProgressRange(ST.special.range).indexOf('~') >= 0;
+  var br = multi ? MT.progressMonthBreakdown(r.monthCounts) : '';
+  var sub = br ? '<span class="pbreak">' + MT.esc(br) + '</span>' : '';
+  var arrow = r.inMonthSheet
+    ? '<span class="parrow" data-parrow><span class="pold">기존 ' + MT.fmtWon(r.currentSpecial) + '</span> → <span class="pnew' + (r.changed ? ' on' : '') + '">새 ' + MT.fmtWon(r.amount) + '</span></span>'
+    : '<span class="parrow pnomatch" data-parrow>현재 ' + MT.esc(ST.month) + ' 명단에 없어 반영할 수 없습니다.</span>';
+  return '<label class="' + cls + '" data-prow="' + MT.esc(r.student) + '">' +
+    '<input type="checkbox" class="pchk" data-progchk="' + MT.esc(r.student) + '"' + (on ? ' checked' : '') + ((!r.inMonthSheet || ST.special.progBusy) ? ' disabled' : '') + ' aria-label="' + MT.esc(r.student) + ' 특강 금액 반영">' +
+    '<span class="pmain"><span class="pname">' + MT.esc(r.student) + '</span>' + badge + mk +
+      '<span class="pcount">' + MT.esc(r.text) + '</span>' + sub + arrow + '</span>' +
+    '</label>';
+}
+/** 결과 영역 — 초기 안내 / 불러오는 중 / 빈 안내 / 미리보기 목록 + 선택 요약 + 특강 금액 반영 버튼 */
+function renderProgResult() {
+  var box = el('progResult');
+  if (ST.special.progLoading) { box.innerHTML = '<p class="progempty">진도관리앱 특강일정을 불러오는 중…</p>'; return; }
+  if (!ST.special.prog) {
+    box.innerHTML = '<p class="progempty">기간을 고르고 <b>❄️ 진도앱 특강 횟수 불러오기</b>를 누르면 <b>' + MT.esc(ST.month) + '</b> 탭 H열(특강)에 반영할 횟수를 미리보기로 보여 줍니다.</p>';
+    return;
+  }
+  var rows = specialProgRows();
+  if (!rows.length) {
+    box.innerHTML = '<p class="progempty" data-progempty>진도관리앱 특강일정 시트에 해당 기간 수업이 아직 없습니다.</p>';
+    return;
+  }
+  var sm = MT.progressSpecialSummary(rows, ST.special.progSel);
+  box.innerHTML = '<div class="proglist">' + rows.map(progRowHtml).join('') + '</div>' +
+    '<div class="progfoot">' +
+      '<span class="proginfo" data-proginfo>선택 ' + sm.checked + '명 · ' + MT.fmtWon(sm.sum) + (sm.unmatched ? ' · 명단 없음 ' + sm.unmatched + '명' : '') + '</span>' +
+      '<button type="button" class="btn primary sm" id="progApply" data-progact="apply"' + ((!sm.checked || ST.special.progBusy) ? ' disabled' : '') + '>' + (ST.special.progBusy ? '반영하는 중…' : '특강 금액 반영') + '</button>' +
+    '</div>';
+}
+/** ❄️ 진도앱 특강 횟수 불러오기 — apiGetProgressSpecialCounts({month, range}) 읽기 전용 호출 */
+function loadProgressSpecials() {
+  if (ST.special.progLoading || ST.special.progBusy) return;
+  var range = MT.parseProgressRange(ST.special.range);
+  ST.special.range = range;
+  var seq = (ST.special.progSeq || 0) + 1;
+  ST.special.progSeq = seq;
+  ST.special.progLoading = true;
+  ST.special.prog = null;
+  ST.special.progSel = {};
+  renderProgRange(); renderProgResult();
+  call('apiGetProgressSpecialCounts', [{ month: ST.month, range: range }], function (r) {
+    if (seq !== ST.special.progSeq) return;
+    ST.special.progLoading = false;
+    var items = r.items || [];
+    ST.special.prog = {
+      ok: true, month: r.month || ST.month, range: r.range || range,
+      unitPrice: r.unitPrice || MT.SPECIAL_UNIT, items: items,
+      unmatched: r.unmatched || [], totalRows: r.totalRows || 0, count: (r.count != null ? r.count : items.length)
+    };
+    var rows = MT.progressSpecialRows(items, ST.students);
+    ST.special.progSel = {};
+    rows.forEach(function (row) { if (row.checked) ST.special.progSel[row.student] = true; });
+    renderProgRange(); renderProgResult();
+  }, function (r2) {
+    if (seq !== ST.special.progSeq) return;
+    ST.special.progLoading = false;
+    renderProgRange(); renderProgResult();
+    toast((r2 && r2.message) || '진도앱 특강 횟수를 불러오지 못했습니다.', true);
+  });
+}
+/** 특강 금액 반영 — 체크한 학생만 기존 apiBatchSpecial 로 H열 일괄 저장하고 화면·합계 즉시 갱신 (실패 시 롤백) */
+function applyProgressSpecials() {
+  if (ST.special.progBusy || ST.special.progLoading) return;
+  var rows = specialProgRows();
+  var updates = MT.progressSpecialUpdates(rows, ST.special.progSel);
+  if (!updates.length) { toast('반영할 학생을 체크해 주세요.', true); return; }
+  var prev = {};
+  updates.forEach(function (u) {
+    var s = studentByName(u.student);
+    if (s) prev[u.student] = { special: MT.specialOf(s), total: Number(s.total) || 0 };
+  });
+  ST.special.progBusy = true;
+  renderProgRange(); renderProgResult();
+  // 낙관적 UI — 카드·합계·모달 목록에 먼저 반영
+  updates.forEach(function (u) {
+    var s = studentByName(u.student);
+    if (!s) return;
+    s.special = MT.amountInt(u.amount);
+    s.total = MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
+    ST.special.sel[u.student] = s.special;
+  });
+  bumpWrite();
+  updateFilters(); renderList(); updateBulkBar(); updateSummary(); renderSpecialList(); cacheNow();
+  call('apiBatchSpecial', [{ month: ST.month, items: updates }], function (r) {
+    (r.updated || []).forEach(function (u) {
+      var s = studentByName(u.student);
+      if (!s) return;
+      s.special = MT.amountInt(u.special);
+      s.total = (u.total != null) ? Number(u.total) : MT.amountTotal(s.fee, s.unpaid, s.binder, s.special);
+      ST.special.sel[u.student] = s.special;
+    });
+    ST.special.progBusy = false;
+    ST.special.progSel = {};
+    bumpWrite();
+    updateFilters(); renderList(); updateBulkBar(); updateSummary(); renderSpecialList(); cacheNow();
+    renderProgRange(); renderProgResult();
+    toast((r.count || updates.length) + '명의 특강 금액을 반영했습니다.');
+  }, function (r2) {
+    ST.special.progBusy = false;
+    updates.forEach(function (u) {
+      var s = studentByName(u.student);
+      if (s && prev[u.student]) { s.special = prev[u.student].special; s.total = prev[u.student].total; ST.special.sel[u.student] = s.special; }
+    });
+    bumpWrite();
+    updateFilters(); renderList(); updateBulkBar(); updateSummary(); renderSpecialList(); cacheNow();
+    renderProgRange(); renderProgResult();
+    toast((r2 && r2.message) || '특강 금액을 반영하지 못했습니다.', true);
   });
 }
 
@@ -2127,10 +2273,37 @@ function bindEvents() {
     }
   });
   el('specialSave').addEventListener('click', saveSpecials);
+  // v19 — ❄️ 진도앱 특강 횟수 불러오기: 기간 칩 · 불러오기 · 체크 · 특강 금액 반영
+  el('progRange').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-progrange]') : null;
+    if (!b || ST.special.progLoading || ST.special.progBusy) return;
+    var rg = MT.parseProgressRange(b.getAttribute('data-progrange'));
+    if (rg === ST.special.range && ST.special.prog) return;
+    ST.special.range = rg;
+    ST.special.prog = null;
+    ST.special.progSel = {};
+    ST.special.progSeq = (ST.special.progSeq || 0) + 1;   // 진행 중인 이전 기간 응답 무시
+    renderProgRange(); renderProgResult();
+  });
+  el('progLoad').addEventListener('click', loadProgressSpecials);
+  el('progResult').addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute || !t.hasAttribute('data-progchk')) return;
+    var pnm = t.getAttribute('data-progchk');
+    var prow = specialProgRows().filter(function (r) { return r.student === pnm; })[0];
+    if (!prow || !prow.inMonthSheet) return;
+    if (t.checked) ST.special.progSel[pnm] = true; else delete ST.special.progSel[pnm];
+    renderProgResult();
+  });
+  el('progResult').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-progact="apply"]') : null;
+    if (!b) return;
+    applyProgressSpecials();
+  });
   el('specialModal').addEventListener('click', function (ev) {
-    if (ev.target === el('specialModal')) { if (!ST.special.busy) hideModal('specialModal'); return; }
+    if (ev.target === el('specialModal')) { if (!ST.special.busy && !ST.special.progBusy) hideModal('specialModal'); return; }
     var cl = ev.target.closest ? ev.target.closest('[data-close]') : null;
-    if (cl && !ST.special.busy) hideModal('specialModal');
+    if (cl && !ST.special.busy && !ST.special.progBusy) hideModal('specialModal');
   });
 
   // v7 — 진도관리앱에서 불러오기: 체크·단가 칩·전체 선택·추가
@@ -2413,7 +2586,7 @@ function bindEvents() {
       if (!el('sibModal').classList.contains('hidden')) hideModal('sibModal');
       if (!el('rosterModal').classList.contains('hidden')) hideModal('rosterModal');
       if (!el('binderModal').classList.contains('hidden') && !ST.binder.busy) hideModal('binderModal');
-      if (!el('specialModal').classList.contains('hidden') && !ST.special.busy) hideModal('specialModal');
+      if (!el('specialModal').classList.contains('hidden') && !ST.special.busy && !ST.special.progBusy) hideModal('specialModal');
       if (!el('chipModal').classList.contains('hidden')) hideModal('chipModal');
     }
   });
