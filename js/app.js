@@ -27,7 +27,9 @@ var ST = {
   specialCounts: {},   // v22 — 진도앱 특강일정 1월·2월 횟수 { 이름: { janCount, febCount, totalCount, janAmount, febAmount, totalAmount } }
   countsSeq: 0,        // v22 — 횟수 불러오기 요청 세대
   spkSeq: {},          // v22 — 학생별 특강 구분 저장 세대
-  sseq: {}             // v23 — 학생별 특강 발송완료 저장 세대
+  sseq: {},            // v23 — 학생별 특강 발송완료 저장 세대
+  expanded: {},        // v26 — 펼쳐 둔 학생 카드 이름 맵 (처음엔 비어 있음 = 모두 접힘 · 세션 메모리 전용 · 시트·서버 저장 안 함)
+  autoQ: ''            // v26 — 검색어가 바뀌어 '결과 1명 자동 펼침'을 한 번만 하기 위한 마지막 검색어
 };
 var memoTimers = {};
 
@@ -214,7 +216,7 @@ function applyData(r) {
   ST.settings = r.settings || {};
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
-  if (prevMonth && prevMonth !== ST.month) ST.customText = {};   // v18 — 달을 바꾸면 직접 수정본도 새 달 기준으로 비웁니다
+  if (prevMonth && prevMonth !== ST.month) { ST.customText = {}; ST.expanded = {}; ST.autoQ = ''; }   // v18/v26 — 달을 바꾸면 직접 수정본·펼침 상태도 새 달 기준으로 초기화(모두 접힘)
   ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.pseq = {}; ST.sseq = {}; ST.editName = '';
   ST.special.sel = {}; ST.special.busy = false; ST.special.teacher = ''; ST.special.school = ''; ST.special.view = ''; ST.special.direct = {};   // v16/v17 — 특강 일괄 입력 모달 상태 초기화
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
@@ -750,6 +752,25 @@ function badgesHtml(s, name) {
   return h + stBadge;
 }
 
+/** v26 — 접힌 카드 헤더 요약: 최종 청구 금액 + 핵심 상태 배지(미납 · 특강 완납/청구 제외 · 입금완료 · 발송 상태) — 기존 배지 글자·색 그대로
+ *   · 금액 = 그 모드의 최종 청구 금액(MT.modeTotalFor) — 정규 regularTotalFor(특강 포함 토글 반영) · 특강 specialOf · 합산 s.total
+ *   · 보낸 학생 딤 처리(v21)와 같은 결: 이름·금액은 흐리게, ✅ 발송완료 배지는 선명하게(CSS) */
+function csumHtml(s, name) {
+  var mode = ST.billMode;
+  var si = sentInfoOf(name);
+  var inc = (mode === 'regular') && includeOn(name) && MT.specialOf(s) > 0;
+  var amt = MT.modeTotalFor(s, mode, inc);
+  var h = '<div class="csum">' +
+    '<span class="csamt" data-csum-amt><i>합계</i> <b>' + MT.fmtWon(amt) + '</b></span>' +
+    '<span class="csbadges">';
+  if (mode !== 'special' && s.unpaid > 0) h += '<span class="badge unpaid" data-badge="unpaid">미납 ' + MT.fmtWon(s.unpaid) + '</span>';
+  h += specialPayBadgesHtml(s);
+  if (mode !== 'special' && MT.isPaid(s)) h += '<span class="badge paid" data-badge="paid">💰 입금완료</span>';
+  if (si.sent) h += '<span class="badge st sent" data-badge="st" data-sentmode="' + MT.esc(mode) + '">' + MT.esc(MT.sentBadgeText(mode, true)) + (si.sentAt ? ' <i>' + MT.esc(shortTime(si.sentAt)) + '</i>' : '') + '</span>';
+  else h += '<span class="badge st unsent" data-badge="st">미발송</span>';
+  return h + '</span></div>';
+}
+
 /** v15 — 💰 입금완료 토글 버튼 글자·모양 */
 function paidBtnHtml(name, paid) {
   return '<button class="btn paybtn' + (paid ? ' on' : ' ghost') + '" type="button" data-act="paid" data-name="' + MT.esc(name) + '" aria-pressed="' + (paid ? 'true' : 'false') + '" title="' + (paid ? '눌러서 입금완료 해제 (미입금으로 되돌리기)' : '눌러서 입금완료로 표시 (다음 달 미납 이월에서 제외됩니다)') + '">' + (paid ? '💰 입금완료 ✅' : '💰 입금완료') + '</button>';
@@ -811,12 +832,15 @@ function cardHtml(s) {
   var memo = log ? (log.memo || '') : '';
   var msg = cardMsgFor(name);
   var edited = customGet(customSingleKey(name)) !== null;
+  var open = !!ST.expanded[name];   // v26 — 기본은 접힘(모두 접힌 채로 시작) · 누른 학생만 펼침
 
-  return '<article class="card' + (sent ? ' sent' : '') + (MT.isPaid(s) ? ' paid' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
+  return '<article class="card ' + (open ? 'expanded' : 'collapsed') + (sent ? ' sent' : '') + (MT.isPaid(s) ? ' paid' : '') + '" data-name="' + MT.esc(name) + '" data-grade="' + MT.esc(MT.gradeLabel(s.grade)) + '">' +
     '<div class="chead">' +
       '<label class="cbx" title="여러 명 선택(일괄 공지)"><input type="checkbox" data-act="sel" data-name="' + MT.esc(name) + '"' + (ST.selected[name] ? ' checked' : '') + ' aria-label="' + MT.esc(name) + ' 선택"></label>' +
       '<div class="who"><span class="nm">' + MT.esc(name) + '</span>' + gradeBadgeHtml(s) + teacherBadgeHtml(s) + sibBadgeHtml(s) + '</div>' +
       '<div class="badges">' + badgesHtml(s, name) + '</div>' +
+      csumHtml(s, name) +
+      '<button class="cardexp" type="button" data-act="cardtoggle" data-name="' + MT.esc(name) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + MT.esc(name) + ' 카드 ' + (open ? '접기' : '펼치기') + '" title="' + (open ? '눌러서 카드 접기' : '눌러서 카드 펼치기') + '">' + (open ? '▾' : '▸') + '</button>' +
     '</div>' +
     '<div class="feeswrap">' +
       '<div class="fees' + (MT.specialOf(s) > 0 ? ' hasspecial' : '') + (ST.billMode === 'special' ? ' fees-special' : '') + '">' + feesHtml(s) + '</div>' +
@@ -854,6 +878,14 @@ function cardHtml(s) {
 function renderList() {
   var vlm = currentLogView();   // v23 — 모드별 발송완료 기준
   var shown = MT.filterStudents(baseStudents(), vlm, ST.filter, ST.q, ST.contacts);
+  // v26 — 검색어가 새로 바뀌어 결과가 딱 1명이면 그 카드만 자동으로 펼쳐 바로 작업할 수 있게 (새 검색어마다 한 번)
+  var qTrim = String(ST.q == null ? '' : ST.q).trim();
+  if (!qTrim) ST.autoQ = '';
+  else if (qTrim !== ST.autoQ) {
+    ST.autoQ = qTrim;
+    var autoName = MT.searchAutoExpandName(qTrim, shown);
+    if (autoName) ST.expanded[autoName] = true;
+  }
   var groups = MT.groupStudents(shown, { sort: ST.sort, dir: ST.dir });
   var html = '', total = 0;
   groups.forEach(function (g) {
@@ -871,7 +903,67 @@ function renderList() {
   }
   el('empty').textContent = emptyMsg;
   el('empty').classList.toggle('hidden', total > 0);
+  updateExpandControls();   // v26 — 펼침 안내 · 모두 펼치기/모두 접기 버튼 상태
   updateSummary();
+}
+
+/* ───────────────────────── v26 · 카드 접힘 시작 (기본 모두 접힘 · 누른 카드만 펼침) ───────────────────────── */
+/** 지금 목록에 보이는 학생 카드 이름 (필터·검색·모드 반영 순서) */
+function visibleCardNames() {
+  var cs = el('list').querySelectorAll('.card');
+  var out = [];
+  for (var i = 0; i < cs.length; i++) out.push(cs[i].getAttribute('data-name'));
+  return out;
+}
+/** 카드 한 장의 접힘/펼침 모양(클래스 · 화살표 ▸/▾ · 펼칠 때 미리보기 높이)을 ST.expanded 에 맞춤 */
+function applyCardExpandState(card) {
+  if (!card) return;
+  var name = card.getAttribute('data-name');
+  var open = !!ST.expanded[name];
+  card.classList.toggle('expanded', open);
+  card.classList.toggle('collapsed', !open);
+  var b = card.querySelector('.cardexp');
+  if (b) {
+    b.textContent = open ? '▾' : '▸';
+    b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    b.setAttribute('aria-label', name + ' 카드 ' + (open ? '접기' : '펼치기'));
+    b.title = open ? '눌러서 카드 접기' : '눌러서 카드 펼치기';
+  }
+  if (open) {
+    var pv = card.querySelector('[data-pvtext]');
+    if (pv) fitPvInput(pv);
+  }
+}
+/** 카드 목록 위 펼침 안내 글자(#listBarNote) · 모두 펼치기/모두 접기 버튼 상태 */
+function updateExpandControls() {
+  var bar = el('listBar');
+  if (!bar) return;
+  var names = visibleCardNames();
+  var total = names.length, open = 0;
+  for (var i = 0; i < names.length; i++) if (ST.expanded[names[i]]) open++;
+  bar.classList.toggle('hidden', total === 0);
+  var note = el('listBarNote');
+  if (note) note.textContent = MT.expandNoteText(total, open);
+  var ea = el('btnExpandAll'), ca = el('btnCollapseAll');
+  if (ea) { ea.disabled = (total === 0) || (open === total); ea.setAttribute('aria-pressed', (total > 0 && open === total) ? 'true' : 'false'); }
+  if (ca) { ca.disabled = (total === 0) || (open === 0); ca.setAttribute('aria-pressed', (total > 0 && open === 0) ? 'true' : 'false'); }
+}
+/** 학생 카드 한 장만 펼치기 ↔ 접기 (헤더·화살표 클릭) */
+function toggleCardExpand(name) {
+  if (!name) return;
+  if (ST.expanded[name]) delete ST.expanded[name]; else ST.expanded[name] = true;
+  applyCardExpandState(cardEl(name));
+  updateExpandControls();
+}
+/** 지금 보이는 학생 카드 모두 펼치기(true) / 모두 접기(false) — 필터·검색으로 보이는 학생만 */
+function setAllCardsExpanded(open) {
+  var names = visibleCardNames();
+  for (var i = 0; i < names.length; i++) {
+    if (open) ST.expanded[names[i]] = true; else delete ST.expanded[names[i]];
+  }
+  var cards = el('list').querySelectorAll('.card');
+  for (var j = 0; j < cards.length; j++) applyCardExpandState(cards[j]);
+  updateExpandControls();
 }
 
 /* ───────────────────────── v6 · 명단 정렬 (학년순 중·고등 구분 / 가나다순) ───────────────────────── */
@@ -955,6 +1047,8 @@ function paintCard(name) {
   card.classList.toggle('sent', sent);
   var bds = card.querySelector('.badges');
   if (bds) bds.innerHTML = badgesHtml(s, name);
+  var csumEl = card.querySelector('.csum');   // v26 — 접힌 헤더 요약(금액·상태 배지)도 같은 값으로 다시 맞춤
+  if (csumEl) csumEl.outerHTML = csumHtml(s, name);
   // v16 — 금액 그리드(특강이 생기거나 0원으로 빠질 때 특강 줄도 함께 나타나고 사라짐)
   var feesEl = card.querySelector('.fees');
   if (feesEl) {
@@ -2741,6 +2835,9 @@ function bindEvents() {
     if (m && m !== ST.month) loadMonth(m);
   });
   el('btnNextMonth').addEventListener('click', createNextMonth);
+  // v26 — 카드 목록 위 모두 펼치기 / 모두 접기 (지금 보이는 학생 카드만)
+  el('btnExpandAll').addEventListener('click', function () { setAllCardsExpanded(true); });
+  el('btnCollapseAll').addEventListener('click', function () { setAllCardsExpanded(false); });
   el('btnRoster').addEventListener('click', openRosterModal);
   el('btnBinder').addEventListener('click', openBinderModal);
   el('btnSpecial').addEventListener('click', openSpecialModal);   // v16 — ❄️ 특강 일괄 입력
@@ -2958,9 +3055,18 @@ function bindEvents() {
 
   el('list').addEventListener('click', function (ev) {
     var t = ev.target.closest ? ev.target.closest('[data-act]') : null;
-    if (!t) return;
+    if (!t) {
+      // v26 — 접힌 카드 헤더(이름·금액·상태 배지·화살표)를 누르면 그 카드만 펼치기 ↔ 접기 (체크박스 칸은 제외)
+      var hd = ev.target.closest ? ev.target.closest('.card .chead') : null;
+      if (hd && !(ev.target.closest && ev.target.closest('.cbx'))) {
+        var hc = hd.closest('.card');
+        if (hc) toggleCardExpand(hc.getAttribute('data-name'));
+      }
+      return;
+    }
     var act = t.getAttribute('data-act');
     var name = t.getAttribute('data-name');
+    if (act === 'cardtoggle') { toggleCardExpand(name); return; }   // v26 — 펼침 화살표(▸ / ▾)
     if (act === 'aedit-open') {
       ST.editName = (ST.editName === name) ? '' : name;
       if (ST.editName) syncAmountPanel(name);

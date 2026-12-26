@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=25">
+<link rel="stylesheet" href="css/app.css?v=26">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
   <form id="lockForm" class="lockcard" autocomplete="off">
     <div class="locklogo">₩</div>
     <h1>엠앤제이 교육비 문자</h1>
-    <p class="locksub"><span class="ver" id="lockVer">v25</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
+    <p class="locksub"><span class="ver" id="lockVer">v26</span> · 원장님 전용 · 교육비 안내 문자 발송</p>
     <input id="pinInput" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN 4자리" aria-label="PIN 4자리">
     <button id="pinGo" class="btn primary big" type="submit">들어가기</button>
     <p id="lockMsg" class="lockmsg" role="alert"></p>
@@ -32,7 +32,7 @@
       <div class="brand">
         <div class="logo">₩</div>
         <div class="title">엠앤제이 교육비 문자</div>
-        <span class="ver" id="hdrVer">v25</span>
+        <span class="ver" id="hdrVer">v26</span>
         <div class="hmeta"><span id="hdrMonth">-</span><span id="syncNote" class="syncnote" data-state="" aria-live="polite"></span></div>
       </div>
       <div class="topbtns">
@@ -93,6 +93,15 @@
       <div id="summary" class="summary hidden"></div>
     </section>
     <div id="statsBar" class="statsbar hidden" role="status" aria-live="polite"></div>
+
+    <!-- v26 · 카드 펼침 도구 — 학생 카드는 기본 모두 접힘 · 카드 목록 위 모두 펼치기 / 모두 접기 -->
+    <div id="listBar" class="listbar hidden" role="group" aria-label="학생 카드 펼치기·접기">
+      <span id="listBarNote" class="lbnote" aria-live="polite"></span>
+      <div class="lbbtns">
+        <button id="btnExpandAll" class="btn sm lb" type="button" title="지금 보이는 학생 카드를 모두 펼칩니다">모두 펼치기</button>
+        <button id="btnCollapseAll" class="btn sm lb" type="button" title="지금 보이는 학생 카드를 모두 접습니다">모두 접기</button>
+      </div>
+    </div>
 
     <div id="loading" class="loading hidden">불러오는 중…</div>
     <section id="list" class="list" aria-live="polite"></section>
@@ -305,7 +314,7 @@
   </div>
 </div>
 
-<script src="js/core.js?v=25"></script>
-<script src="js/app.js?v=25"></script>
+<script src="js/core.js?v=26"></script>
+<script src="js/app.js?v=26"></script>
 </body>
 </html>

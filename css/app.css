@@ -1054,3 +1054,54 @@ body.bulkopen .toast { bottom: 86px; }
   .payhint { font-size: 11px; }
   .paywrap #stPayGuide { min-height: 96px; }
 }
+
+/* ───────── v26 · 학생 카드 접힘 시작 (기본 모두 접힘 · 접힌 헤더에 핵심만 · 모두 펼치기/접기) ───────── */
+/* 접힌 카드: 헤더(.chead)만 보이고 본문은 감춤 — 금액·문자 미리보기·직접 수정·버튼 등 기존 기능은 그대로 살아 있음 */
+.card.collapsed { padding-top: 10px; padding-bottom: 11px; }
+.card.collapsed > :not(.chead) { display: none; }
+.card.collapsed .badges { display: none; }
+.card.expanded .csum { display: none; }
+/* 접힌 헤더에는 이름(형제·자매 묶음 배지 포함)만 — 학년·반 배지는 펼치면 보임 */
+.card.collapsed .who .gradebadge, .card.collapsed .who .teacherbadge { display: none; }
+
+/* 펼침 화살표 (▸ 접힘 / ▾ 펼침) — 헤더 오른쪽 끝, 항상 첫 줄 */
+.chead { position: relative; padding-right: 30px; }
+.cardexp {
+  position: absolute; top: -2px; right: 0; width: 30px; height: 30px; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 8px; background: transparent;
+  color: var(--teal-dark); font-size: 16px; font-weight: 800; line-height: 1; cursor: pointer; touch-action: manipulation;
+}
+.cardexp:hover { background: var(--teal-soft); }
+.card.collapsed .chead { min-height: 30px; cursor: pointer; }
+.card.expanded .chead { cursor: pointer; }
+
+/* 접힌 헤더 요약: 최종 청구 금액 + 핵심 상태 배지(기존 배지 글자·색 그대로) */
+.csum { margin-left: auto; min-width: 0; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.csamt { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
+.csamt i { font-style: normal; font-size: 11px; font-weight: 700; color: var(--muted); }
+.csamt b { font-size: 16px; font-weight: 800; letter-spacing: -.2px; color: var(--teal-dark); }
+.csbadges { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.csum .badge { font-size: 11.5px; padding: 2px 8px; }
+/* 보낸 학생 카드 딤 처리(v21)와 같은 결 — 이름·금액·상태 배지는 흐리게, ✅ 발송완료 배지는 선명하게 */
+.card.sent > .chead .csum .csamt, .card.sent > .chead .csbadges .badge:not(.st) { opacity: 0.6; }
+
+/* 카드 목록 위 — 펼침 안내 + 모두 펼치기 / 모두 접기 */
+.listbar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 2px; }
+.listbar .lbnote { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-right: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.listbar .lbbtns { display: flex; gap: 5px; flex: 0 0 auto; }
+.listbar .lb { height: 30px; padding: 0 10px; font-size: 12px; font-weight: 700; border-radius: 9px; background: #fff; color: var(--teal-dark); border-color: #c9e4dd; white-space: nowrap; }
+.listbar .lb:hover { background: var(--teal-soft); }
+
+@media (max-width: 640px) {
+  /* 모바일 — 1줄: ☐ 이름·형제 배지 … ▸ / 2줄: 금액·상태 배지 (펼치면 기존처럼 이름 아래 전체 배지) */
+  .card.collapsed { padding-top: 9px; padding-bottom: 10px; }
+  .chead { padding-right: 0; }
+  .who { padding-right: 28px; }
+  .cardexp { top: -4px; right: 0; width: 32px; height: 32px; }
+  .csum { margin-left: 0; width: 100%; flex: 1 1 100%; padding-left: 34px; justify-content: flex-start; }
+  .csamt b { font-size: 16px; }
+  .listbar { margin: -2px 0 8px; }
+  .listbar .lbnote { font-size: 11px; }
+  .listbar .lb { height: 29px; padding: 0 9px; font-size: 11.5px; }
+}

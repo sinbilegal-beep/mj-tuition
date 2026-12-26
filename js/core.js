@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v25';
+  MT.APPVER = 'v26';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -1756,6 +1756,24 @@
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  };
+
+  /* ───── v26 · 학생 카드 접힘 시작 (처음엔 모두 접힘 · 접힌 헤더에 핵심만 · 모두 펼치기/접기) ───── */
+  /** v26 — 검색어가 있고 결과가 딱 1명이면 그 학생 카드를 자동으로 펼침(대상 이름) · 아니면 '' */
+  MT.searchAutoExpandName = function (query, shown) {
+    var q = String(query == null ? '' : query).trim();
+    if (!q || !shown || shown.length !== 1) return '';
+    var s = shown[0];
+    return (s && s.name) ? String(s.name) : '';
+  };
+  /** v26 — 카드 목록 위 펼침 안내 글자 — '36명 모두 접힘' · '36명 모두 펼침' · '펼침 1 / 36명' · 빈 목록 '' */
+  MT.expandNoteText = function (total, open) {
+    total = Math.max(0, Math.round(Number(total) || 0));
+    open = Math.max(0, Math.min(total, Math.round(Number(open) || 0)));
+    if (!total) return '';
+    if (!open) return total + '명 모두 접힘';
+    if (open === total) return total + '명 모두 펼침';
+    return '펼침 ' + open + ' / ' + total + '명';
   };
 
   root.MT = MT;
