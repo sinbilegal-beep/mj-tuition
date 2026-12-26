@@ -29,7 +29,10 @@ var ST = {
   spkSeq: {},          // v22 — 학생별 특강 구분 저장 세대
   sseq: {},            // v23 — 학생별 특강 발송완료 저장 세대
   expanded: {},        // v26 — 펼쳐 둔 학생 카드 이름 맵 (처음엔 비어 있음 = 모두 접힘 · 세션 메모리 전용 · 시트·서버 저장 안 함)
-  autoQ: ''            // v26 — 검색어가 바뀌어 '결과 1명 자동 펼침'을 한 번만 하기 위한 마지막 검색어
+  autoQ: '',           // v26 — 검색어가 바뀌어 '결과 1명 자동 펼침'을 한 번만 하기 위한 마지막 검색어
+  sendLogs: [],        // v27 — 발송 이력 (서버 발송이력 탭 · 보는 달 기준 · [{ at, month, student, kind, amount, message, note }])
+  histAll: {},         // v27 — 카드별 '보낸 기록' 전체 펼침('전체 N건 보기') 토글 (세션 메모리)
+  histBody: {}         // v27 — 보낸 기록 항목의 본문 전체 펼침 토글 (세션 메모리 · 키: 이름|at|kind)
 };
 var memoTimers = {};
 
@@ -73,7 +76,7 @@ function cacheNow() {
   });
   var pays = [];
   for (var pn in ST.specialPays) if (Object.prototype.hasOwnProperty.call(ST.specialPays, pn) && ST.specialPays[pn]) pays.push(ST.specialPays[pn]);
-  cacheSet({ ok: true, version: (el('hdrVer') ? el('hdrVer').textContent : ''), month: ST.month, months: ST.months, students: studentsOut, contacts: ST.contacts, templates: ST.templates, settings: ST.settings, logs: logs, specialPays: pays });
+  cacheSet({ ok: true, version: (el('hdrVer') ? el('hdrVer').textContent : ''), month: ST.month, months: ST.months, students: studentsOut, contacts: ST.contacts, templates: ST.templates, settings: ST.settings, logs: logs, specialPays: pays, sendLogs: (ST.sendLogs || []).slice() });   // v27 — 보낸 기록도 캐시에 함께
 }
 /** 로컬 수정 발생 표시 — 수정 전에 보낸 apiLoad 응답이 화면을 덮어쓸지 판단하는 데 씁니다 */
 function bumpWrite() { ST.writeSeq = (ST.writeSeq || 0) + 1; }
@@ -216,7 +219,8 @@ function applyData(r) {
   ST.settings = r.settings || {};
   ST.logs = r.logs || [];
   ST.logMap = MT.logMap(ST.logs);
-  if (prevMonth && prevMonth !== ST.month) { ST.customText = {}; ST.expanded = {}; ST.autoQ = ''; }   // v18/v26 — 달을 바꾸면 직접 수정본·펼침 상태도 새 달 기준으로 초기화(모두 접힘)
+  ST.sendLogs = r.sendLogs || [];   // v27 — 발송 이력 (발송이력 탭 · 보는 달 기준)
+  if (prevMonth && prevMonth !== ST.month) { ST.customText = {}; ST.expanded = {}; ST.autoQ = ''; ST.histAll = {}; ST.histBody = {}; }   // v18/v26/v27 — 달을 바꾸면 직접 수정본·펼침 상태·보낸 기록 펼침도 새 달 기준으로 초기화(모두 접힘)
   ST.selected = {}; ST.bulkIds = {}; ST.bulkBusy = false; ST.seq = {}; ST.aseq = {}; ST.pseq = {}; ST.sseq = {}; ST.editName = '';
   ST.special.sel = {}; ST.special.busy = false; ST.special.teacher = ''; ST.special.school = ''; ST.special.view = ''; ST.special.direct = {};   // v16/v17 — 특강 일괄 입력 모달 상태 초기화
   try { localStorage.setItem(MKEY, ST.month); } catch (e) {}
@@ -650,6 +654,103 @@ function refreshSibPreview(kind) {
 }
 function shortTime(s) { return String(s || '').length >= 16 ? String(s).slice(5) : String(s || ''); }
 
+/* ───────────────────────── v27 · 📋 발송 이력 보관 (발송이력 탭 · 문자 앱 열기 / 보냄 체크 순간 기록 · 통신사 전송 완료 확인 아님) ───────────────────────── */
+/** 지금 시각을 'YYYY-MM-DD HH:MM:SS' 로 (임시 기록용 — 서버가 저장한 시각으로 곧 바뀝니다) */
+function localStampSec() {
+  var d = new Date();
+  function p(n) { return (n < 10 ? '0' : '') + n; }
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+/** 이 학생의 보낸 기록 — 보는 달 기준 · 최신순 */
+function sendHistOf(name) {
+  return MT.sendHistoryFor(ST.sendLogs || [], name, ST.month);
+}
+/** 보낸 기록 항목의 본문 펼침 상태 키 */
+function sendHistKey(rec, name) {
+  return (name || (rec && rec.student) || '') + '|' + String((rec && rec.at) || '') + '|' + String((rec && rec.kind) || '');
+}
+/** 지금 화면·모드 기준 이 학생 기록의 구분 이름 — 정규 / 정규+특강 / 특강 / 합산 / 리마인드 / 합산 리마인드 */
+function sendKindFor(name) {
+  var s = studentByName(name);
+  var inc = !!(s && ST.billMode === 'regular' && includeOn(name) && MT.specialOf(s) > 0);
+  return MT.sendKindLabel(ST.billMode, ST.remind, inc);
+}
+/** 지금 화면·모드 기준 이 학생의 청구 금액 (문자에 들어가는 합계 — 정규는 특강 포함 토글 반영) */
+function sendAmountFor(name) {
+  var s = studentByName(name);
+  if (!s) return 0;
+  return MT.modeTotalFor(s, ST.billMode, includeForCtx(name));
+}
+/** v27 — 보낸 기록 1행 저장 — 📱 문자 보내기(sms: 문자 앱 열기) · 보냄 체크 순간에 부릅니다.
+ *  · 같은 학생·대상월·구분·본문 이 30초 안에 이미 있으면 건너뜁니다(클라이언트 가드 · 서버도 한 번 더 거름).
+ *  · opts: { kind?, amount?, message?, note? } — 없으면 지금 화면·모드 기준(문자 미리보기·모드별 합계·구분 이름)으로 채웁니다.
+ *  · 낙관적으로 목록에 먼저 넣고 apiAddSendLog 로 저장 — 실패하면 빼고 토스트로 알립니다. */
+function recordSendHistory(name, opts) {
+  opts = opts || {};
+  var s = studentByName(name);
+  if (!s || !ST.month) return;
+  var kind = opts.kind || sendKindFor(name);
+  var amount = (opts.amount != null) ? MT.amountInt(opts.amount) : sendAmountFor(name);
+  var message = (opts.message != null) ? String(opts.message) : cardMsgFor(name);
+  var note = String(opts.note || '');
+  if (MT.sendHistRecentDup(ST.sendLogs, ST.month, name, kind, message, Date.now(), MT.SEND_HIST_DEDUPE_SEC)) return;   // 30초 안 같은 문자 — 중복 연타 방어
+  var rec = { at: localStampSec(), month: ST.month, student: name, kind: kind, amount: amount, message: message, note: note };
+  ST.sendLogs.push(rec);
+  bumpWrite();
+  paintSendHist(name);
+  cacheNow();
+  call('apiAddSendLog', [{ month: rec.month, student: name, kind: kind, amount: amount, message: message, note: note }], function (r) {
+    var idx = ST.sendLogs.indexOf(rec);
+    if (idx >= 0 && r && r.record) ST.sendLogs[idx] = r.record;   // 서버 기록(시각·정리된 값)으로 교체 · duplicate 면 기존 기록
+    else if (idx >= 0 && !(r && r.record)) ST.sendLogs.splice(idx, 1);
+    bumpWrite();
+    paintSendHist(name);
+    cacheNow();
+  }, function (r) {
+    var idx2 = ST.sendLogs.indexOf(rec);
+    if (idx2 >= 0) ST.sendLogs.splice(idx2, 1);
+    bumpWrite();
+    paintSendHist(name);
+    cacheNow();
+    toast((r && r.message) || '보낸 기록을 저장하지 못했습니다.', true);
+  });
+}
+/** v27 — 카드 맨 아래 '📋 보낸 기록' 영역 — 최근 3건 먼저 · [전체 N건 보기]로 전체 · 항목을 누르면 본문 전체 펼침 · 0건이면 한 줄 */
+function sendHistHtml(name) {
+  var recs = sendHistOf(name);
+  if (!recs.length) return '<div class="shist empty" data-shist="' + MT.esc(name) + '"><div class="shzero">📋 보낸 기록 없음</div></div>';
+  var showAll = !!ST.histAll[name];
+  var vis = MT.sendHistVisible(recs, showAll);
+  var h = '<div class="shist" data-shist="' + MT.esc(name) + '">' +
+    '<div class="shhead"><span class="shtitle">' + MT.esc(MT.sendHistTitle(recs.length)) + '</span>' +
+    (recs.length > MT.SEND_HIST_TOP
+      ? '<button class="shtoggle" type="button" data-act="histall" data-name="' + MT.esc(name) + '" aria-expanded="' + (showAll ? 'true' : 'false') + '" title="' + (showAll ? '최근 3건만 보기' : '보낸 기록 전체 보기') + '">' + (showAll ? '접기 ▴' : ('전체 ' + recs.length + '건 보기 ▾')) + '</button>'
+      : '') +
+    '</div>' +
+    '<div class="shnote">문자 앱 열기 · 보냄 체크 때 남는 기록입니다 · 통신사 전송 완료 확인 아님</div>' +
+    '<div class="shlist">';
+  vis.forEach(function (r) {
+    var key = sendHistKey(r, name);
+    var open = !!ST.histBody[key];
+    h += '<div class="shentry' + (open ? ' open' : '') + '">' +
+      '<button type="button" class="shrow" data-act="histbody" data-name="' + MT.esc(name) + '" data-key="' + MT.esc(key) + '" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? '본문 접기' : '문자 전체 본문 보기') + '">' +
+        '<span class="shline">' + MT.esc(MT.sendHistLine(r)) + (r.note ? ' <i class="shnotei">· ' + MT.esc(r.note) + '</i>' : '') + '</span>' +
+        '<span class="shprev">' + MT.esc(MT.sendHistPreview(r.message)) + '</span>' +
+      '</button>' +
+      '<pre class="shbody' + (open ? '' : ' hidden') + '">' + MT.esc(r.message) + '</pre>' +
+      '</div>';
+  });
+  h += '</div></div>';
+  return h;
+}
+/** 카드 한 장의 '📋 보낸 기록' 영역만 다시 그림 (전체 목록 다시 그리기 없이) */
+function paintSendHist(name) {
+  var card = cardEl(name);
+  if (!card) return;
+  var box = card.querySelector('.shist');
+  if (box) box.outerHTML = sendHistHtml(name);
+}
+
 /* ───────────────────────── 목록 그리기 ───────────────────────── */
 function tplChipsHtml(name, ids) {
   if (!ST.templates.length) return '<span class="nohint">공지사항이 없습니다. ‘📢 공지사항 관리’에서 추가하세요.</span>';
@@ -872,6 +973,7 @@ function cardHtml(s) {
       paidBtnHtml(name, MT.isPaid(s)) +   // v15 — 💰 입금완료 토글
       (MT.isBothPaid(ST.specialPays[name]) ? bothCancelBtnHtml(name) : '') +   // v22 — 통합 완납 취소
     '</div>' +
+    sendHistHtml(name) +   // v27 — 카드 맨 아래 📋 보낸 기록 (최근 3건 · 누르면 본문 전체 · 0건이면 한 줄)
   '</article>';
 }
 
@@ -1119,6 +1221,7 @@ function paintCard(name) {
   }
   var pi = card.querySelector('.phone');
   if (pi && document.activeElement !== pi && pi.value !== phone) pi.value = phone;
+  paintSendHist(name);   // v27 — 📋 보낸 기록 영역도 최신으로
 }
 
 /* ───────────────────────── 금액 수정 (낙관적 UI) ───────────────────────── */
@@ -1775,8 +1878,10 @@ function sibSendSingle() {
   var name = ST.sib.name;
   var stu = name ? studentByName(name) : null;
   if (!stu) return;
-  smsClipboardBackup(sibSingleMsgOf(name));
+  var smOne = sibSingleMsgOf(name);
+  smsClipboardBackup(smOne);
   if (!sentInfoOf(name).sent) markSentCurrent(name);
+  recordSendHistory(name, { message: smOne, note: '형제 따로' });   // v27 — 보낸 기록 1행
   hideModal('sibModal');
 }
 /** 선택 모달 — 👨‍👩‍👧 함께 묶어 보내기: 합본 문구로 이동하고 미발송 형제만 공지 합집합 id 로 보냄 표시 */
@@ -1788,6 +1893,7 @@ function sibSendGroup() {
   smsClipboardBackup(msg);
   names.forEach(function (n) {
     if (!sentInfoOf(n).sent) markSentCurrent(n, ids);
+    recordSendHistory(n, { message: msg, note: '형제 합본' });   // v27 — 학생마다 자기 청구금액으로 보낸 기록 1행 (본문은 합본 그대로)
   });
   hideModal('sibModal');
 }
@@ -3067,6 +3173,17 @@ function bindEvents() {
     var act = t.getAttribute('data-act');
     var name = t.getAttribute('data-name');
     if (act === 'cardtoggle') { toggleCardExpand(name); return; }   // v26 — 펼침 화살표(▸ / ▾)
+    if (act === 'histall') {   // v27 — 보낸 기록 최근 3건 ↔ 전체 보기
+      if (ST.histAll[name]) delete ST.histAll[name]; else ST.histAll[name] = true;
+      paintSendHist(name);
+      return;
+    }
+    if (act === 'histbody') {   // v27 — 보낸 기록 항목의 문자 전체 본문 펼치기 ↔ 접기
+      var hkey = t.getAttribute('data-key');
+      if (ST.histBody[hkey]) delete ST.histBody[hkey]; else ST.histBody[hkey] = true;
+      paintSendHist(name);
+      return;
+    }
     if (act === 'aedit-open') {
       ST.editName = (ST.editName === name) ? '' : name;
       if (ST.editName) syncAmountPanel(name);
@@ -3121,7 +3238,12 @@ function bindEvents() {
       if (s) copyText(cardMsgFor(name), '문자 문구를 복사했습니다. 문자·카톡에 붙여넣어 보내세요.');
       return;
     }
-    if (act === 'toggle') { toggleSentCurrent(name); return; }   // v23 — 모드별 발송완료 토글
+    if (act === 'toggle') {   // v23 — 모드별 발송완료 토글 · v27 — 미발송→보냄으로 켤 때 보낸 기록 1행 저장
+      var wasSent = sentInfoOf(name).sent;
+      toggleSentCurrent(name);
+      if (!wasSent) recordSendHistory(name, { note: '보냄 체크' });
+      return;
+    }
     if (act === 'paid') { togglePaid(name); return; }   // v15 — 💰 입금완료 토글
     if (act === 'inctoggle') { toggleIncludeSpecial(name); return; }   // v21 — 학생별 ❄️ 특강 포함 토글 (정규 모드)
     if (act === 'spkind') { toggleSpecialKind(name, t.getAttribute('data-kind')); return; }   // v22 — 3버튼 세그먼트 (1월 · 2월 · 통합)
@@ -3142,6 +3264,7 @@ function bindEvents() {
       // v10 — 문자 보내기를 누르면 자동으로 '보냄' 체크 (아직 미발송인 경우만 · 이미 보냈으면 다시 저장하지 않음)
       // v23 — 지금 모드에 맞게 기록 (정규=발송기록 · 특강=특강발송 · 합산=둘 다)
       if (!sentInfoOf(name).sent) markSentCurrent(name);
+      recordSendHistory(name, { note: 'sms 열기' });   // v27 — 보낸 기록 1행 (다시 보내기도 기록 · 30초 중복 방어)
       return;                             // 링크 기본 동작으로 문자 앱(번호+문구 채움)이 열립니다
     }
     if (act === 'savephone') { savePhone(name); return; }

@@ -4,7 +4,7 @@
   var MT = {};
 
   /** 화면에 표시하는 앱 버전 (서버 Code.gs VERSION 과 별개 — 헤더·잠금 화면 버전 표시용) */
-  MT.APPVER = 'v26';
+  MT.APPVER = 'v27';
 
   MT.DEFAULT_ACADEMY = '엠앤제이수학학원';
 
@@ -1774,6 +1774,97 @@
     if (!open) return total + '명 모두 접힘';
     if (open === total) return total + '명 모두 펼침';
     return '펼침 ' + open + ' / ' + total + '명';
+  };
+
+  /* ───── v27 · 📋 발송 이력 보관 (발송이력 탭 · 문자 앱 열기 / 보냄 체크 순간 기록 · 통신사 전송 완료 확인 아님) ───── */
+  /** 화면에 먼저 보여 줄 최근 기록 수 (나머지는 '전체 N건 보기') */
+  MT.SEND_HIST_TOP = 3;
+  /** 기록 한 줄 본문 미리보기 최대 글자 수 */
+  MT.SEND_HIST_PREVIEW_LEN = 46;
+  /** 30초 중복 연타 방어 창 (서버 CFG.SEND_HISTORY.DEDUPE_SEC 와 같은 값) */
+  MT.SEND_HIST_DEDUPE_SEC = 30;
+
+  /** 'YYYY-MM-DD HH:MM(:SS)' (KST) → epoch ms (형식이 다르면 NaN) */
+  MT.stampMs = function (at) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(at == null ? '' : at).trim());
+    if (!m) return NaN;
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 9, +m[5], +(m[6] || 0));
+  };
+  /** 기록 시각 표기 — '2026-12-26 23:45:10' → '12/26 23:45' (형식이 다르면 원문 그대로) */
+  MT.sendHistAtText = function (at) {
+    var s = String(at == null ? '' : at).trim();
+    var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(s);
+    if (!m) return s;
+    return m[2] + '/' + m[3] + ' ' + m[4] + ':' + m[5];
+  };
+  /** 기록 구분 이름 — 정규 · 정규+특강 · 특강 · 합산 · 리마인드 · 합산 리마인드 */
+  MT.sendKindLabel = function (mode, remind, includeSpecial) {
+    var md = MT.parseBillMode(mode);
+    if (md === 'special') return '특강';
+    if (remind) return md === 'combined' ? '합산 리마인드' : '리마인드';
+    if (md === 'combined') return '합산';
+    return includeSpecial ? '정규+특강' : '정규';
+  };
+  /** 본문 미리보기 한 줄 — 줄바꿈·여러 공백을 한 칸으로 접고 maxLen 자를 넘으면 '…' */
+  MT.sendHistPreview = function (message, maxLen) {
+    var s = String(message == null ? '' : message).replace(/\s+/g, ' ').trim();
+    var n = (maxLen == null) ? MT.SEND_HIST_PREVIEW_LEN : maxLen;
+    if (n > 0 && s.length > n) s = s.slice(0, n - 1).replace(/\s+$/, '') + '…';
+    return s;
+  };
+  /** 한 학생의 보낸 기록 — 최신순(at 내림차순 · 같으면 나중에 들어온 행 먼저) · month 가 있으면 그 달 것만 */
+  MT.sendHistoryFor = function (list, name, month) {
+    var hit = [];
+    (list || []).forEach(function (r, i) {
+      if (!r || !r.student || r.student !== name) return;
+      if (month && r.month && r.month !== month) return;
+      hit.push({ r: r, i: i });
+    });
+    hit.sort(function (a, b) {
+      var ta = String(a.r.at || ''), tb = String(b.r.at || '');
+      if (ta !== tb) return ta < tb ? 1 : -1;
+      return b.i - a.i;
+    });
+    return hit.map(function (x) { return x.r; });
+  };
+  /** 기록 한 줄 라벨 — '12/26 23:45 · 정규 · 350,000원' */
+  MT.sendHistLine = function (rec) {
+    if (!rec) return '';
+    var parts = [MT.sendHistAtText(rec.at)];
+    if (rec.kind) parts.push(String(rec.kind));
+    parts.push(MT.fmtWon(MT.amountInt(rec.amount)));
+    return parts.join(' · ');
+  };
+  /** 보낸 기록 머리 글자 — '📋 보낸 기록 3건' · 0건이면 '보낸 기록 없음' */
+  MT.sendHistTitle = function (count) {
+    var n = Math.max(0, Math.round(Number(count) || 0));
+    return n ? ('📋 보낸 기록 ' + n + '건') : '보낸 기록 없음';
+  };
+  /** 화면에 보여 줄 기록 — 기본 최근 3건 · showAll 이면 전체 */
+  MT.sendHistVisible = function (records, showAll) {
+    var list = records || [];
+    if (showAll || list.length <= MT.SEND_HIST_TOP) return list.slice();
+    return list.slice(0, MT.SEND_HIST_TOP);
+  };
+  /** 중복 연타 방어 키 — 같은 학생·대상월·구분·본문(공백 정리) */
+  MT.sendHistDedupeKey = function (month, name, kind, message) {
+    return [String(month == null ? '' : month), String(name == null ? '' : name), String(kind == null ? '' : kind),
+      String(message == null ? '' : message).replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim()].join('|');
+  };
+  /** nowMs 기준 sec 초 안에 같은 키(같은 학생·월·구분·본문) 기록이 이미 있으면 그 기록 — 없으면 null */
+  MT.sendHistRecentDup = function (list, month, name, kind, message, nowMs, sec) {
+    var win = (sec == null ? MT.SEND_HIST_DEDUPE_SEC : sec) * 1000;
+    var key = MT.sendHistDedupeKey(month, name, kind, message);
+    var now = (nowMs == null) ? Date.now() : nowMs;
+    var hit = null;
+    (list || []).forEach(function (r) {
+      if (!r || hit) return;
+      if (MT.sendHistDedupeKey(r.month, r.student, r.kind, r.message) !== key) return;
+      var ms = MT.stampMs(r.at);
+      if (isNaN(ms)) return;
+      if (Math.abs(now - ms) <= win) hit = r;
+    });
+    return hit;
   };
 
   root.MT = MT;

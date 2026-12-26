@@ -1105,3 +1105,40 @@ body.bulkopen .toast { bottom: 86px; }
   .listbar .lbnote { font-size: 11px; }
   .listbar .lb { height: 29px; padding: 0 9px; font-size: 11.5px; }
 }
+
+/* ───────── v27 · 📋 보낸 기록 (발송 이력 보관 — 카드 맨 아래 · 최근 3건 · 누르면 본문 전체 · 0건이면 한 줄) ───────── */
+.shist { margin-top: 9px; padding: 8px 10px 9px; border: 1px solid #dbe6e3; border-radius: 10px; background: #f7faf9; }
+.shist.empty { padding: 7px 10px; background: #fafbfb; border-style: dashed; }
+.shzero { font-size: 12px; font-weight: 600; color: var(--muted); }
+.shhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.shtitle { font-size: 12.5px; font-weight: 800; color: var(--teal-dark); margin-right: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shtoggle {
+  flex: 0 0 auto; height: 28px; padding: 0 9px; border: 1px solid #c9e4dd; border-radius: 8px; background: #fff;
+  color: var(--teal-dark); font-size: 11.5px; font-weight: 700; cursor: pointer; touch-action: manipulation; font-family: inherit; white-space: nowrap;
+}
+.shtoggle:hover { background: var(--teal-soft); }
+.shnote { margin: 2px 0 6px; font-size: 10.5px; line-height: 1.35; color: var(--muted); font-weight: 500; overflow-wrap: anywhere; }
+.shlist { display: flex; flex-direction: column; gap: 5px; }
+.shentry { border: 1px solid #e1eae7; border-radius: 8px; background: #fff; overflow: hidden; }
+.shentry.open { border-color: #b9d3c9; }
+.shrow {
+  display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; min-height: 40px; padding: 6px 9px;
+  border: 0; background: transparent; text-align: left; cursor: pointer; font-family: inherit; touch-action: manipulation;
+}
+.shrow:hover { background: #f3f9f7; }
+.shline { font-size: 12px; font-weight: 800; color: var(--teal-dark); font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; overflow-wrap: anywhere; }
+.shline .shnotei { font-style: normal; font-weight: 600; color: var(--muted); font-size: 11px; }
+.shprev { display: block; min-width: 0; max-width: 100%; font-size: 11.5px; font-weight: 500; color: #4a5c5a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shentry.open .shprev { display: none; }
+.shbody {
+  margin: 0; padding: 8px 9px 9px; border-top: 1px dashed #d5e2de; background: #fbfdfc;
+  font-family: inherit; font-size: 11.5px; line-height: 1.5; color: #22302e; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .shist { padding: 7px 9px 8px; }
+  .shtitle { font-size: 12px; }
+  .shtoggle { height: 30px; padding: 0 8px; font-size: 11px; }
+  .shline { font-size: 11.5px; }
+  .shprev { font-size: 11px; }
+  .shbody { font-size: 11px; }
+}
